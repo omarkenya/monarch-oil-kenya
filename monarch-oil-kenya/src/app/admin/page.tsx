@@ -2,7 +2,37 @@
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { initialProducts, Product } from '@/data/products';
-import { PlusCircle, Trash2, Edit3, Image, LogOut, CheckCircle, Package, UserPlus, X } from 'lucide-react';
+import { PlusCircle, Trash2, Edit3, Image, LogOut, CheckCircle, Package, AlertCircle, X, CloudCheck, CloudOff } from 'lucide-react';
+
+// Helper: Compress heavy camera photos to <40KB to prevent browser memory crash
+function compressImage(file: File): Promise<string> {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.readAsDataURL(file);
+    reader.onload = (event) => {
+      const img = new window.Image();
+      img.src = event.target?.result as string;
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        const MAX_WIDTH = 500;
+        let width = img.width;
+        let height = img.height;
+
+        if (width > MAX_WIDTH) {
+          height = Math.round((height * MAX_WIDTH) / width);
+          width = MAX_WIDTH;
+        }
+
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx?.drawImage(img, 0, 0, width, height);
+        // Convert to lightweight, compressed JPEG
+        resolve(canvas.toDataURL('image/jpeg', 0.7));
+      };
+    };
+  });
+}
 
 export default function AdminDashboard() {
   const [isLoggedIn, setIsLoggedIn] = useState(false);
@@ -10,8 +40,10 @@ export default function AdminDashboard() {
   const [password, setPassword] = useState('');
   const [products, setProducts] = useState<Product[]>([]);
   const [message, setMessage] = useState('');
-  
-  // Create / Edit State
+  const [errorMessage, setErrorMessage] = useState('');
+  const [isCloudConnected, setIsCloudConnected] = useState(false);
+
+  // Form State
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [form, setForm] = useState({
     name: '',
@@ -25,62 +57,108 @@ export default function AdminDashboard() {
     imagePath: '',
   });
 
-  // Pre-load products on mount
+  // Load and Check Database Connection
   useEffect(() => {
-    const saved = localStorage.getItem('monarch_live_products');
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setProducts(parsed);
-          return;
+    async function initCatalog() {
+      const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+      const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+
+      // 1. Check Cloud Sync
+      if (supabaseUrl && supabaseAnonKey) {
+        try {
+          const res = await fetch(`${supabaseUrl}/rest/v1/products?select=*`, {
+            headers: {
+              apikey: supabaseAnonKey,
+              Authorization: `Bearer ${supabaseAnonKey}`,
+            },
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (Array.isArray(data) && data.length > 0) {
+              const mapped: Product[] = data.map((d: any) => ({
+                id: d.id,
+                name: d.name,
+                category: d.category,
+                viscosity: d.viscosity,
+                standards: d.standards || '',
+                operatingLife: d.operating_life || '',
+                packaging: d.packaging || '18L, 170kg',
+                containerType: d.container_type || 'pail-black-gold',
+                imagePath: d.image_url || '/logo.png',
+                application: d.application || '',
+                description: d.description || '',
+              }));
+              setProducts(mapped);
+              localStorage.setItem('monarch_live_products', JSON.stringify(mapped));
+              setIsCloudConnected(true);
+              return;
+            }
+          }
+        } catch (err) {
+          console.warn('Supabase not yet configured', err);
         }
-      } catch (e) {}
+      }
+
+      // 2. Fallback to Local Storage or Default Brochure
+      const saved = localStorage.getItem('monarch_live_products');
+      if (saved) {
+        try {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            setProducts(parsed);
+            return;
+          }
+        } catch (e) {}
+      }
+
+      setProducts(initialProducts);
+      localStorage.setItem('monarch_live_products', JSON.stringify(initialProducts));
     }
-    // If empty, initialize with all 12 official brochure products!
-    setProducts(initialProducts);
-    localStorage.setItem('monarch_live_products', JSON.stringify(initialProducts));
+
+    initCatalog();
   }, []);
 
   const handleLogin = (e: React.FormEvent) => {
     e.preventDefault();
     if (email.toLowerCase().includes('@') && password.length >= 6) {
       setIsLoggedIn(true);
-      setMessage('');
+      setErrorMessage('');
     } else {
-      setMessage('Invalid credentials. Password must be at least 6 characters.');
+      setErrorMessage('Invalid credentials. Password must be at least 6 characters.');
     }
   };
 
-  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImageFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
       const file = e.target.files[0];
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setForm({ ...form, imagePath: reader.result as string });
-      };
-      reader.readAsDataURL(file);
+      try {
+        const compressedBase64 = await compressImage(file);
+        setForm({ ...form, imagePath: compressedBase64 });
+      } catch (err) {
+        setErrorMessage('Failed to process image file. Please try another image.');
+      }
     }
   };
 
-  // Save new product or edit existing
   const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.name || !form.viscosity) return;
+    setErrorMessage('');
+    if (!form.name || !form.viscosity) {
+      setErrorMessage('Please fill in both Product Title and Viscosity.');
+      return;
+    }
 
     let updatedList: Product[] = [];
 
     if (editingProduct) {
-      // Update existing item
-      updatedList = products.map(p => 
-        p.id === editingProduct.id 
-          ? { ...p, ...form, containerType: p.containerType } 
+      updatedList = products.map((p) =>
+        p.id === editingProduct.id
+          ? { ...p, ...form, containerType: p.containerType }
           : p
       );
-      setMessage(`Successfully updated "${form.name}"!`);
+      setMessage(`Updated "${form.name}" successfully!`);
       setEditingProduct(null);
     } else {
-      // Create new item
       const newProduct: Product = {
         id: 'prod-' + Date.now(),
         name: form.name,
@@ -95,15 +173,24 @@ export default function AdminDashboard() {
         description: form.description || '',
       };
       updatedList = [newProduct, ...products];
-      setMessage(`Successfully added "${form.name}" to live store!`);
+      setMessage(`Published "${form.name}" to live store!`);
     }
 
-    setProducts(updatedList);
-    localStorage.setItem('monarch_live_products', JSON.stringify(updatedList));
+    // 1. Save to state & local memory
+    try {
+      setProducts(updatedList);
+      localStorage.setItem('monarch_live_products', JSON.stringify(updatedList));
+      // Notify other tabs in browser
+      window.dispatchEvent(new Event('storage'));
+    } catch (quotaErr) {
+      setErrorMessage('Memory full. Please use smaller photos or remove unused items.');
+      return;
+    }
 
-    // Optional: Sync to Supabase table
+    // 2. Cloud Sync to Supabase (if configured)
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+
     if (supabaseUrl && supabaseAnonKey) {
       try {
         await fetch(`${supabaseUrl}/rest/v1/products`, {
@@ -112,7 +199,7 @@ export default function AdminDashboard() {
             apikey: supabaseAnonKey,
             Authorization: `Bearer ${supabaseAnonKey}`,
             'Content-Type': 'application/json',
-            Prefer: 'resolution=merge-duplicates'
+            Prefer: 'resolution=merge-duplicates',
           },
           body: JSON.stringify({
             name: form.name,
@@ -122,10 +209,13 @@ export default function AdminDashboard() {
             operating_life: form.operatingLife,
             packaging: form.packaging,
             image_url: form.imagePath,
-            description: form.description
-          })
+            description: form.description,
+          }),
         });
-      } catch (err) {}
+        setIsCloudConnected(true);
+      } catch (err) {
+        console.warn('Could not sync to cloud DB', err);
+      }
     }
 
     // Reset Form
@@ -161,11 +251,12 @@ export default function AdminDashboard() {
   };
 
   const handleDelete = (id: string, name: string) => {
-    if (confirm(`Are you sure you want to delete "${name}" from the live website?`)) {
-      const updated = products.filter(p => p.id !== id);
+    if (confirm(`Are you sure you want to delete "${name}" from the live store?`)) {
+      const updated = products.filter((p) => p.id !== id);
       setProducts(updated);
       localStorage.setItem('monarch_live_products', JSON.stringify(updated));
-      setMessage(`Removed "${name}" from live store.`);
+      window.dispatchEvent(new Event('storage'));
+      setMessage(`Removed "${name}" from live catalog.`);
       setTimeout(() => setMessage(''), 3000);
     }
   };
@@ -182,7 +273,7 @@ export default function AdminDashboard() {
             <p className="text-xs text-slate-500 mt-1">Authorized for staff & inventory managers</p>
           </div>
 
-          {message && <div className="text-xs text-red-600 bg-red-50 p-3 rounded-lg mb-4 font-bold">{message}</div>}
+          {errorMessage && <div className="text-xs text-red-600 bg-red-50 p-3 rounded-lg mb-4 font-bold">{errorMessage}</div>}
 
           <form onSubmit={handleLogin} className="space-y-4 text-xs">
             <div>
@@ -211,7 +302,7 @@ export default function AdminDashboard() {
               type="submit"
               className="w-full bg-[#8B0032] hover:bg-[#6b0026] text-white font-bold py-3 rounded-lg transition-colors shadow-md text-xs"
             >
-              Log In to Manager Dashboard
+              Access Product Manager
             </button>
           </form>
 
@@ -233,7 +324,19 @@ export default function AdminDashboard() {
           <div>
             <div className="text-[11px] font-bold text-[#8B0032] tracking-wider uppercase">Monarch Kenya Hub</div>
             <h1 className="text-2xl font-black text-slate-900">Product & Inventory Manager</h1>
-            <p className="text-xs text-slate-500">Signed in: {email || 'omarkenya4@gmail.com'}</p>
+            <div className="flex items-center gap-2 mt-1">
+              <span className="text-xs text-slate-500">Manager: {email || 'omarkenya4@gmail.com'}</span>
+              <span className="text-slate-300">•</span>
+              {isCloudConnected ? (
+                <span className="text-[10px] text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded font-bold flex items-center gap-1 border border-emerald-200">
+                  <CheckCircle size={11} /> Cloud Synced (Supabase Active)
+                </span>
+              ) : (
+                <span className="text-[10px] text-amber-700 bg-amber-50 px-2 py-0.5 rounded font-bold flex items-center gap-1 border border-amber-200">
+                  <AlertCircle size={11} /> Local Storage Mode
+                </span>
+              )}
+            </div>
           </div>
           <div className="flex items-center gap-3">
             <Link
@@ -254,6 +357,12 @@ export default function AdminDashboard() {
         {message && (
           <div className="mb-6 p-4 bg-emerald-50 text-emerald-800 rounded-xl text-xs font-bold flex items-center gap-2 border border-emerald-200">
             <CheckCircle size={16} /> {message}
+          </div>
+        )}
+
+        {errorMessage && (
+          <div className="mb-6 p-4 bg-red-50 text-red-800 rounded-xl text-xs font-bold flex items-center gap-2 border border-red-200">
+            <AlertCircle size={16} /> {errorMessage}
           </div>
         )}
 
@@ -342,26 +451,27 @@ export default function AdminDashboard() {
                 />
               </div>
 
-              {/* Photo Upload Box */}
+              {/* Photo Upload Box (Auto-Compressed) */}
               <div>
-                <label className="font-bold text-slate-700 block mb-1">Product Photo</label>
+                <label className="font-bold text-slate-700 block mb-1">Product Photo (Auto-Optimized)</label>
                 <div className="border-2 border-dashed border-slate-300 rounded-xl p-4 text-center hover:border-[#8B0032] transition-colors bg-slate-50">
                   <input
                     type="file"
                     accept="image/*"
-                    onChange={handleImageUpload}
+                    onChange={handleImageFile}
                     className="hidden"
                     id="admin-photo"
                   />
                   <label htmlFor="admin-photo" className="cursor-pointer">
                     {form.imagePath ? (
-                      <img src={form.imagePath} alt="Preview" className="h-24 mx-auto object-contain mb-2 rounded" />
+                      <img src={form.imagePath} alt="Preview" className="h-28 mx-auto object-contain mb-2 rounded shadow-sm" />
                     ) : (
                       <Image size={32} className="mx-auto text-slate-400 mb-1" />
                     )}
                     <span className="text-[#8B0032] font-bold block">
-                      {form.imagePath ? "Click to change photo" : "Select photo from laptop/phone"}
+                      {form.imagePath ? 'Click to change photo' : 'Select photo from phone/laptop'}
                     </span>
+                    <span className="text-[10px] text-slate-400">Photos are automatically compressed</span>
                   </label>
                 </div>
               </div>
@@ -381,7 +491,7 @@ export default function AdminDashboard() {
                 type="submit"
                 className="w-full bg-[#8B0032] hover:bg-[#6b0026] text-white font-bold py-3 rounded-xl transition-colors shadow-md"
               >
-                {editingProduct ? 'Save Changes' : 'Publish Product to Live Website'}
+                {editingProduct ? 'Save & Sync Changes' : 'Publish Product to Live Website'}
               </button>
             </form>
           </div>
@@ -400,7 +510,10 @@ export default function AdminDashboard() {
                       src={p.imagePath || '/logo.png'}
                       alt={p.name}
                       className="w-14 h-14 object-contain rounded-lg bg-slate-50 border p-1"
-                      onError={(e: any) => { e.target.src = '/logo.png'; }}
+                      onError={(e: any) => {
+                        e.currentTarget.onerror = null;
+                        e.currentTarget.src = '/logo.png';
+                      }}
                     />
                     <div>
                       <h3 className="font-bold text-slate-900 text-sm leading-tight">{p.name}</h3>
@@ -414,17 +527,16 @@ export default function AdminDashboard() {
                   <div className="flex items-center gap-2">
                     <button
                       onClick={() => handleStartEdit(p)}
-                      className="text-slate-700 hover:text-slate-900 p-2 hover:bg-slate-100 rounded-lg transition-colors flex items-center gap-1 font-bold"
-                      title="Edit Details"
+                      className="text-slate-700 hover:text-slate-900 px-3 py-1.5 hover:bg-slate-100 rounded-lg transition-colors flex items-center gap-1 font-bold border border-slate-200"
                     >
-                      <Edit3 size={15} /> Edit
+                      <Edit3 size={14} /> Edit
                     </button>
                     <button
                       onClick={() => handleDelete(p.id, p.name)}
-                      className="text-red-500 hover:text-red-700 p-2 hover:bg-red-50 rounded-lg transition-colors"
+                      className="text-red-600 hover:text-red-700 p-2 hover:bg-red-50 rounded-lg transition-colors border border-red-100"
                       title="Delete Product"
                     >
-                      <Trash2 size={16} />
+                      <Trash2 size={15} />
                     </button>
                   </div>
                 </div>
