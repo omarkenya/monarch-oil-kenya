@@ -3,6 +3,9 @@ import React, { useState, useEffect } from 'react';
 import { initialProducts, Product } from '@/data/products';
 import { FileText, Send, CheckCircle2 } from 'lucide-react';
 
+const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://cdjhllxpqwjpbsfncbvc.supabase.co";
+const SUPABASE_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "sb_publishable_-INMlNgW9Dmq9-fLNLmD0Q_uCPPY89H";
+
 interface CatalogProps {
   products: Product[];
   lang: 'EN' | 'ZH';
@@ -13,89 +16,45 @@ export default function ProductCatalog({ products: defaultProducts, lang }: Cata
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [quoteForm, setQuoteForm] = useState({ company: '', phone: '', volume: '', location: '' });
   const [successMsg, setSuccessMsg] = useState(false);
+  const [liveProducts, setLiveProducts] = useState<Product[]>(defaultProducts);
 
-  // Dynamic products state initialized from local cache or defaults
-  const [liveProducts, setLiveProducts] = useState<Product[]>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('monarch_live_products');
-      if (saved) {
-        try {
-          const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-        } catch (e) {}
-      }
-    }
-    return defaultProducts;
-  });
-
-  // Real-time synchronization
+  // Load from Supabase on mount across all devices
   useEffect(() => {
-    async function syncCatalog() {
-      // 1. Try fetching from Supabase cloud
-      const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-      const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    async function fetchCloudProducts() {
+      try {
+        const res = await fetch(`${SUPABASE_URL}/rest/v1/products?select=*&order=created_at.desc`, {
+          headers: {
+            apikey: SUPABASE_KEY,
+            Authorization: `Bearer ${SUPABASE_KEY}`,
+          },
+        });
 
-      if (supabaseUrl && supabaseAnonKey) {
-        try {
-          const res = await fetch(`${supabaseUrl}/rest/v1/products?select=*`, {
-            headers: {
-              apikey: supabaseAnonKey,
-              Authorization: `Bearer ${supabaseAnonKey}`,
-            },
-          });
-          if (res.ok) {
-            const data = await res.json();
-            if (Array.isArray(data) && data.length > 0) {
-              const mapped: Product[] = data.map((d: any) => ({
-                id: d.id,
-                name: d.name,
-                category: d.category,
-                viscosity: d.viscosity,
-                standards: d.standards || '',
-                operatingLife: d.operating_life || '',
-                packaging: d.packaging || '18L, 170kg',
-                containerType: d.container_type || 'pail-black-gold',
-                imagePath: d.image_url || '/logo.png',
-                application: d.application || '',
-                description: d.description || '',
-              }));
-              setLiveProducts(mapped);
-              localStorage.setItem('monarch_live_products', JSON.stringify(mapped));
-              return;
-            }
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data) && data.length > 0) {
+            const mapped: Product[] = data.map((d: any) => ({
+              id: d.id,
+              name: d.name,
+              category: d.category,
+              viscosity: d.viscosity,
+              standards: d.standards || '',
+              operatingLife: d.operating_life || '',
+              packaging: d.packaging || '18L, 170kg',
+              containerType: 'pail-black-gold',
+              imagePath: d.image_url || '/logo.png',
+              application: d.application || '',
+              description: d.description || '',
+            }));
+            setLiveProducts(mapped);
           }
-        } catch (e) {
-          console.warn('Using local catalog', e);
         }
-      }
-
-      // 2. Read from local storage
-      const saved = localStorage.getItem('monarch_live_products');
-      if (saved) {
-        try {
-          const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setLiveProducts(parsed);
-          }
-        } catch (e) {}
+      } catch (err) {
+        console.warn('Using default brochure items', err);
       }
     }
 
-    syncCatalog();
-
-    // Listen for storage changes when admin updates in another tab
-    const handleStorageUpdate = () => {
-      const saved = localStorage.getItem('monarch_live_products');
-      if (saved) {
-        try {
-          setLiveProducts(JSON.parse(saved));
-        } catch (e) {}
-      }
-    };
-
-    window.addEventListener('storage', handleStorageUpdate);
-    return () => window.removeEventListener('storage', handleStorageUpdate);
-  }, [defaultProducts]);
+    fetchCloudProducts();
+  }, []);
 
   const categories = [
     { key: 'all', en: 'All Products', zh: '全部产品' },
@@ -171,26 +130,15 @@ export default function ProductCatalog({ products: defaultProducts, lang }: Cata
                   OEM Certified
                 </span>
 
-                {p.imagePath ? (
-                  <img
-                    src={p.imagePath}
-                    alt={p.name}
-                    className="max-h-36 max-w-full object-contain filter drop-shadow-md"
-                    onError={(e: any) => {
-                      e.currentTarget.onerror = null;
-                      e.currentTarget.src = '/logo.png';
-                    }}
-                  />
-                ) : (
-                  <div className="w-28 h-36 bg-slate-900 rounded-t-lg rounded-b-md shadow-md flex flex-col justify-between p-2 text-center text-white border-t-4 border-amber-400">
-                    <div className="text-[9px] font-bold text-amber-400 uppercase tracking-tighter">MONARCH</div>
-                    <div>
-                      <div className="text-xs font-black text-white leading-tight">{p.name.split(' ')[1] || 'LUBRICANT'}</div>
-                      <div className="text-[8px] text-slate-300 font-mono mt-1">{p.viscosity}</div>
-                    </div>
-                    <div className="text-[8px] bg-[#8B0032] py-0.5 rounded text-white font-bold uppercase">18L / 170KG</div>
-                  </div>
-                )}
+                <img
+                  src={p.imagePath || '/logo.png'}
+                  alt={p.name}
+                  className="max-h-36 max-w-full object-contain filter drop-shadow-md"
+                  onError={(e: any) => {
+                    e.currentTarget.onerror = null;
+                    e.currentTarget.src = '/logo.png';
+                  }}
+                />
               </div>
 
               {/* Specs Body */}
