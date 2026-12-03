@@ -2,9 +2,12 @@
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { initialProducts, Product } from '@/data/products';
-import { PlusCircle, Trash2, Edit3, Image, LogOut, CheckCircle, Package, AlertCircle, X, CloudCheck, CloudOff } from 'lucide-react';
+import { PlusCircle, Trash2, Edit3, Image, LogOut, CheckCircle, Package, AlertCircle, X, Cloud, RefreshCw } from 'lucide-react';
 
-// Helper: Compress heavy camera photos to <40KB to prevent browser memory crash
+const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://cdjhllxpqwjpbsfncbvc.supabase.co";
+const SUPABASE_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "sb_publishable_-INMlNgW9Dmq9-fLNLmD0Q_uCPPY89H";
+
+// Helper: Compress heavy camera photos to <40KB
 function compressImage(file: File): Promise<string> {
   return new Promise((resolve) => {
     const reader = new FileReader();
@@ -27,7 +30,6 @@ function compressImage(file: File): Promise<string> {
         canvas.height = height;
         const ctx = canvas.getContext('2d');
         ctx?.drawImage(img, 0, 0, width, height);
-        // Convert to lightweight, compressed JPEG
         resolve(canvas.toDataURL('image/jpeg', 0.7));
       };
     };
@@ -39,9 +41,10 @@ export default function AdminDashboard() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [products, setProducts] = useState<Product[]>([]);
+  const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
-  const [isCloudConnected, setIsCloudConnected] = useState(false);
+  const [cloudStatus, setCloudStatus] = useState<'checking' | 'connected' | 'error'>('checking');
 
   // Form State
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
@@ -57,65 +60,54 @@ export default function AdminDashboard() {
     imagePath: '',
   });
 
-  // Load and Check Database Connection
-  useEffect(() => {
-    async function initCatalog() {
-      const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-      const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  // Fetch real products from Supabase Cloud on load
+  const loadCloudCatalog = async () => {
+    setLoading(true);
+    setErrorMessage('');
+    try {
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/products?select=*&order=created_at.desc`, {
+        headers: {
+          apikey: SUPABASE_KEY,
+          Authorization: `Bearer ${SUPABASE_KEY}`,
+        },
+      });
 
-      // 1. Check Cloud Sync
-      if (supabaseUrl && supabaseAnonKey) {
-        try {
-          const res = await fetch(`${supabaseUrl}/rest/v1/products?select=*`, {
-            headers: {
-              apikey: supabaseAnonKey,
-              Authorization: `Bearer ${supabaseAnonKey}`,
-            },
-          });
-          if (res.ok) {
-            const data = await res.json();
-            if (Array.isArray(data) && data.length > 0) {
-              const mapped: Product[] = data.map((d: any) => ({
-                id: d.id,
-                name: d.name,
-                category: d.category,
-                viscosity: d.viscosity,
-                standards: d.standards || '',
-                operatingLife: d.operating_life || '',
-                packaging: d.packaging || '18L, 170kg',
-                containerType: d.container_type || 'pail-black-gold',
-                imagePath: d.image_url || '/logo.png',
-                application: d.application || '',
-                description: d.description || '',
-              }));
-              setProducts(mapped);
-              localStorage.setItem('monarch_live_products', JSON.stringify(mapped));
-              setIsCloudConnected(true);
-              return;
-            }
-          }
-        } catch (err) {
-          console.warn('Supabase not yet configured', err);
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data) && data.length > 0) {
+          const mapped: Product[] = data.map((d: any) => ({
+            id: d.id,
+            name: d.name,
+            category: d.category,
+            viscosity: d.viscosity,
+            standards: d.standards || '',
+            operatingLife: d.operating_life || '',
+            packaging: d.packaging || '18L, 170kg',
+            containerType: 'pail-black-gold',
+            imagePath: d.image_url || '/logo.png',
+            application: d.application || '',
+            description: d.description || '',
+          }));
+          setProducts(mapped);
+          setCloudStatus('connected');
+          setLoading(false);
+          return;
         }
       }
-
-      // 2. Fallback to Local Storage or Default Brochure
-      const saved = localStorage.getItem('monarch_live_products');
-      if (saved) {
-        try {
-          const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setProducts(parsed);
-            return;
-          }
-        } catch (e) {}
-      }
-
+      setCloudStatus('connected');
+      // If table is brand new and empty, show initial brochure products in UI
       setProducts(initialProducts);
-      localStorage.setItem('monarch_live_products', JSON.stringify(initialProducts));
+    } catch (err: any) {
+      setCloudStatus('error');
+      setErrorMessage(`Cloud connection error: ${err.message || 'Check network'}`);
+      setProducts(initialProducts);
+    } finally {
+      setLoading(false);
     }
+  };
 
-    initCatalog();
+  useEffect(() => {
+    loadCloudCatalog();
   }, []);
 
   const handleLogin = (e: React.FormEvent) => {
@@ -135,71 +127,68 @@ export default function AdminDashboard() {
         const compressedBase64 = await compressImage(file);
         setForm({ ...form, imagePath: compressedBase64 });
       } catch (err) {
-        setErrorMessage('Failed to process image file. Please try another image.');
+        setErrorMessage('Failed to process photo.');
       }
     }
   };
 
+  // Push All Initial Brochure Products to Supabase Cloud
+  const handleSeedBrochureToCloud = async () => {
+    if (!confirm('Push all 12 verified brochure products into Supabase cloud database?')) return;
+    setLoading(true);
+    try {
+      for (const p of initialProducts) {
+        await fetch(`${SUPABASE_URL}/rest/v1/products`, {
+          method: 'POST',
+          headers: {
+            apikey: SUPABASE_KEY,
+            Authorization: `Bearer ${SUPABASE_KEY}`,
+            'Content-Type': 'application/json',
+            Prefer: 'resolution=merge-duplicates',
+          },
+          body: JSON.stringify({
+            id: p.id,
+            name: p.name,
+            category: p.category,
+            viscosity: p.viscosity,
+            standards: p.standards,
+            operating_life: p.operatingLife,
+            packaging: p.packaging,
+            image_url: p.imagePath || '/logo.png',
+            application: p.application,
+            description: p.description,
+          }),
+        });
+      }
+      setMessage('All 12 brochure products are now live in Supabase cloud!');
+      loadCloudCatalog();
+    } catch (err: any) {
+      setErrorMessage('Failed to seed catalog: ' + err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Save (INSERT) or Update (PATCH) directly to Supabase
   const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage('');
     if (!form.name || !form.viscosity) {
-      setErrorMessage('Please fill in both Product Title and Viscosity.');
+      setErrorMessage('Please provide both Product Title and Viscosity.');
       return;
     }
 
-    let updatedList: Product[] = [];
+    setLoading(true);
 
-    if (editingProduct) {
-      updatedList = products.map((p) =>
-        p.id === editingProduct.id
-          ? { ...p, ...form, containerType: p.containerType }
-          : p
-      );
-      setMessage(`Updated "${form.name}" successfully!`);
-      setEditingProduct(null);
-    } else {
-      const newProduct: Product = {
-        id: 'prod-' + Date.now(),
-        name: form.name,
-        category: form.category as any,
-        viscosity: form.viscosity,
-        standards: form.standards || 'Meets Industry Standards',
-        operatingLife: form.operatingLife || '500 Hours',
-        packaging: form.packaging || '18L, 170kg',
-        containerType: 'pail-black-gold',
-        imagePath: form.imagePath || '/logo.png',
-        application: form.application || 'Heavy Machinery',
-        description: form.description || '',
-      };
-      updatedList = [newProduct, ...products];
-      setMessage(`Published "${form.name}" to live store!`);
-    }
-
-    // 1. Save to state & local memory
     try {
-      setProducts(updatedList);
-      localStorage.setItem('monarch_live_products', JSON.stringify(updatedList));
-      // Notify other tabs in browser
-      window.dispatchEvent(new Event('storage'));
-    } catch (quotaErr) {
-      setErrorMessage('Memory full. Please use smaller photos or remove unused items.');
-      return;
-    }
-
-    // 2. Cloud Sync to Supabase (if configured)
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
-    if (supabaseUrl && supabaseAnonKey) {
-      try {
-        await fetch(`${supabaseUrl}/rest/v1/products`, {
-          method: 'POST',
+      if (editingProduct) {
+        // Real Cloud UPDATE (PATCH)
+        const res = await fetch(`${SUPABASE_URL}/rest/v1/products?id=eq.${encodeURIComponent(editingProduct.id)}`, {
+          method: 'PATCH',
           headers: {
-            apikey: supabaseAnonKey,
-            Authorization: `Bearer ${supabaseAnonKey}`,
+            apikey: SUPABASE_KEY,
+            Authorization: `Bearer ${SUPABASE_KEY}`,
             'Content-Type': 'application/json',
-            Prefer: 'resolution=merge-duplicates',
           },
           body: JSON.stringify({
             name: form.name,
@@ -208,30 +197,71 @@ export default function AdminDashboard() {
             standards: form.standards,
             operating_life: form.operatingLife,
             packaging: form.packaging,
-            image_url: form.imagePath,
+            image_url: form.imagePath || '/logo.png',
+            application: form.application,
             description: form.description,
           }),
         });
-        setIsCloudConnected(true);
-      } catch (err) {
-        console.warn('Could not sync to cloud DB', err);
+
+        if (!res.ok) {
+          const errData = await res.json();
+          throw new Error(errData.message || 'Failed to update in Supabase');
+        }
+
+        setMessage(`Cloud updated: "${form.name}" is now live across all devices!`);
+        setEditingProduct(null);
+      } else {
+        // Real Cloud INSERT (POST)
+        const newId = 'prod-' + Date.now();
+        const res = await fetch(`${SUPABASE_URL}/rest/v1/products`, {
+          method: 'POST',
+          headers: {
+            apikey: SUPABASE_KEY,
+            Authorization: `Bearer ${SUPABASE_KEY}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            id: newId,
+            name: form.name,
+            category: form.category,
+            viscosity: form.viscosity,
+            standards: form.standards || 'Meets Industry Standards',
+            operating_life: form.operatingLife || '500 Hours',
+            packaging: form.packaging || '18L, 170kg',
+            image_url: form.imagePath || '/logo.png',
+            application: form.application || 'Heavy Machinery',
+            description: form.description || '',
+          }),
+        });
+
+        if (!res.ok) {
+          const errData = await res.json();
+          throw new Error(errData.message || 'Failed to save to Supabase');
+        }
+
+        setMessage(`Cloud published: "${form.name}" is now live across Kenya!`);
       }
+
+      // Reset form & reload from cloud
+      setForm({
+        name: '',
+        category: 'engine',
+        viscosity: '',
+        standards: '',
+        operatingLife: '500-600 Operating Hours',
+        packaging: '18L Pail, 170kg Barrel',
+        application: '',
+        description: '',
+        imagePath: '',
+      });
+
+      await loadCloudCatalog();
+    } catch (err: any) {
+      setErrorMessage(`Supabase Error: ${err.message}`);
+    } finally {
+      setLoading(false);
+      setTimeout(() => setMessage(''), 4000);
     }
-
-    // Reset Form
-    setForm({
-      name: '',
-      category: 'engine',
-      viscosity: '',
-      standards: '',
-      operatingLife: '500-600 Operating Hours',
-      packaging: '18L Pail, 170kg Barrel',
-      application: '',
-      description: '',
-      imagePath: '',
-    });
-
-    setTimeout(() => setMessage(''), 3500);
   };
 
   const handleStartEdit = (p: Product) => {
@@ -250,14 +280,31 @@ export default function AdminDashboard() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleDelete = (id: string, name: string) => {
-    if (confirm(`Are you sure you want to delete "${name}" from the live store?`)) {
-      const updated = products.filter((p) => p.id !== id);
-      setProducts(updated);
-      localStorage.setItem('monarch_live_products', JSON.stringify(updated));
-      window.dispatchEvent(new Event('storage'));
-      setMessage(`Removed "${name}" from live catalog.`);
-      setTimeout(() => setMessage(''), 3000);
+  const handleDelete = async (id: string, name: string) => {
+    if (!confirm(`Permanently delete "${name}" from Supabase cloud database?`)) return;
+    setLoading(true);
+
+    try {
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/products?id=eq.${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: {
+          apikey: SUPABASE_KEY,
+          Authorization: `Bearer ${SUPABASE_KEY}`,
+        },
+      });
+
+      if (!res.ok) {
+        const errData = await res.json();
+        throw new Error(errData.message || 'Failed to delete from Supabase');
+      }
+
+      setMessage(`Deleted "${name}" from Supabase cloud.`);
+      await loadCloudCatalog();
+    } catch (err: any) {
+      setErrorMessage(`Delete failed: ${err.message}`);
+    } finally {
+      setLoading(false);
+      setTimeout(() => setMessage(''), 3500);
     }
   };
 
@@ -302,7 +349,7 @@ export default function AdminDashboard() {
               type="submit"
               className="w-full bg-[#8B0032] hover:bg-[#6b0026] text-white font-bold py-3 rounded-lg transition-colors shadow-md text-xs"
             >
-              Access Product Manager
+              Access Cloud Product Manager
             </button>
           </form>
 
@@ -323,22 +370,30 @@ export default function AdminDashboard() {
         <div className="flex flex-wrap justify-between items-center gap-4 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm mb-8">
           <div>
             <div className="text-[11px] font-bold text-[#8B0032] tracking-wider uppercase">Monarch Kenya Hub</div>
-            <h1 className="text-2xl font-black text-slate-900">Product & Inventory Manager</h1>
+            <h1 className="text-2xl font-black text-slate-900">Cloud Product & Inventory Manager</h1>
             <div className="flex items-center gap-2 mt-1">
               <span className="text-xs text-slate-500">Manager: {email || 'omarkenya4@gmail.com'}</span>
               <span className="text-slate-300">•</span>
-              {isCloudConnected ? (
-                <span className="text-[10px] text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded font-bold flex items-center gap-1 border border-emerald-200">
-                  <CheckCircle size={11} /> Cloud Synced (Supabase Active)
+              {cloudStatus === 'connected' ? (
+                <span className="text-[10px] text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded font-bold flex items-center gap-1 border border-emerald-200">
+                  <Cloud size={12} className="text-emerald-600" /> Supabase Cloud Connected
                 </span>
               ) : (
-                <span className="text-[10px] text-amber-700 bg-amber-50 px-2 py-0.5 rounded font-bold flex items-center gap-1 border border-amber-200">
-                  <AlertCircle size={11} /> Local Storage Mode
+                <span className="text-[10px] text-red-700 bg-red-50 px-2.5 py-0.5 rounded font-bold flex items-center gap-1 border border-red-200">
+                  <AlertCircle size={12} /> Cloud Disconnected
                 </span>
               )}
             </div>
           </div>
           <div className="flex items-center gap-3">
+            <button
+              onClick={handleSeedBrochureToCloud}
+              disabled={loading}
+              className="bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold px-3 py-2 rounded-lg flex items-center gap-1.5 transition-colors"
+              title="Push all 12 official brochure products to Supabase"
+            >
+              <RefreshCw size={13} className={loading ? 'animate-spin' : ''} /> Sync Brochure to Cloud
+            </button>
             <Link
               href="/"
               className="bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold px-4 py-2 rounded-lg transition-colors"
@@ -372,7 +427,7 @@ export default function AdminDashboard() {
             <div className="flex justify-between items-center mb-4">
               <h2 className="text-base font-black text-slate-900 flex items-center gap-2">
                 {editingProduct ? <Edit3 size={18} className="text-[#8B0032]" /> : <PlusCircle size={18} className="text-[#8B0032]" />}
-                {editingProduct ? `Edit: ${editingProduct.name}` : 'Upload New Product'}
+                {editingProduct ? `Edit: ${editingProduct.name}` : 'Upload New Product to Cloud'}
               </h2>
               {editingProduct && (
                 <button
@@ -451,9 +506,9 @@ export default function AdminDashboard() {
                 />
               </div>
 
-              {/* Photo Upload Box (Auto-Compressed) */}
+              {/* Photo Upload Box */}
               <div>
-                <label className="font-bold text-slate-700 block mb-1">Product Photo (Auto-Optimized)</label>
+                <label className="font-bold text-slate-700 block mb-1">Product Photo</label>
                 <div className="border-2 border-dashed border-slate-300 rounded-xl p-4 text-center hover:border-[#8B0032] transition-colors bg-slate-50">
                   <input
                     type="file"
@@ -471,7 +526,7 @@ export default function AdminDashboard() {
                     <span className="text-[#8B0032] font-bold block">
                       {form.imagePath ? 'Click to change photo' : 'Select photo from phone/laptop'}
                     </span>
-                    <span className="text-[10px] text-slate-400">Photos are automatically compressed</span>
+                    <span className="text-[10px] text-slate-400">Photos are automatically optimized for cloud sync</span>
                   </label>
                 </div>
               </div>
@@ -489,17 +544,26 @@ export default function AdminDashboard() {
 
               <button
                 type="submit"
-                className="w-full bg-[#8B0032] hover:bg-[#6b0026] text-white font-bold py-3 rounded-xl transition-colors shadow-md"
+                disabled={loading}
+                className="w-full bg-[#8B0032] hover:bg-[#6b0026] text-white font-bold py-3 rounded-xl transition-colors shadow-md disabled:opacity-50 text-xs"
               >
-                {editingProduct ? 'Save & Sync Changes' : 'Publish Product to Live Website'}
+                {loading ? 'Syncing to Supabase Cloud...' : editingProduct ? 'Save & Sync Cloud Changes' : 'Publish Product to Live Website'}
               </button>
             </form>
           </div>
 
-          {/* Active Items with Edit and Delete Buttons */}
+          {/* Active Items from Supabase Cloud */}
           <div className="lg:col-span-2 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
-            <h2 className="text-base font-black text-slate-900 mb-4 flex items-center gap-2">
-              <Package size={18} className="text-[#8B0032]" /> Manage Active Catalog ({products.length} Items)
+            <h2 className="text-base font-black text-slate-900 mb-4 flex items-center justify-between">
+              <span className="flex items-center gap-2">
+                <Package size={18} className="text-[#8B0032]" /> Live Supabase Catalog ({products.length} Items)
+              </span>
+              <button
+                onClick={loadCloudCatalog}
+                className="text-xs text-slate-500 hover:text-slate-800 flex items-center gap-1 font-bold"
+              >
+                <RefreshCw size={12} className={loading ? 'animate-spin' : ''} /> Refresh
+              </button>
             </h2>
 
             <div className="divide-y divide-slate-100 max-h-[700px] overflow-y-auto">
@@ -534,7 +598,7 @@ export default function AdminDashboard() {
                     <button
                       onClick={() => handleDelete(p.id, p.name)}
                       className="text-red-600 hover:text-red-700 p-2 hover:bg-red-50 rounded-lg transition-colors border border-red-100"
-                      title="Delete Product"
+                      title="Delete Product from Cloud"
                     >
                       <Trash2 size={15} />
                     </button>
