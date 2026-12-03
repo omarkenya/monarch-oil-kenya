@@ -14,24 +14,24 @@ export default function ProductCatalog({ products: defaultProducts, lang }: Cata
   const [quoteForm, setQuoteForm] = useState({ company: '', phone: '', volume: '', location: '' });
   const [successMsg, setSuccessMsg] = useState(false);
 
-  // Dynamic live products state
-  const [liveProducts, setLiveProducts] = useState<Product[]>(defaultProducts);
-
-  // Fetch updated products from Supabase and Local Storage
-  useEffect(() => {
-    async function loadDynamicCatalog() {
-      // 1. Check local storage
-      const local = localStorage.getItem('monarch_live_products');
-      if (local) {
+  // Dynamic products state initialized from local cache or defaults
+  const [liveProducts, setLiveProducts] = useState<Product[]>(() => {
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem('monarch_live_products');
+      if (saved) {
         try {
-          const parsed = JSON.parse(local);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setLiveProducts(parsed);
-          }
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
         } catch (e) {}
       }
+    }
+    return defaultProducts;
+  });
 
-      // 2. Fetch from Supabase REST API if configured
+  // Real-time synchronization
+  useEffect(() => {
+    async function syncCatalog() {
+      // 1. Try fetching from Supabase cloud
       const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
       const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
@@ -43,39 +43,58 @@ export default function ProductCatalog({ products: defaultProducts, lang }: Cata
               Authorization: `Bearer ${supabaseAnonKey}`,
             },
           });
-          const data = await res.json();
-          if (Array.isArray(data) && data.length > 0) {
-            const mapped: Product[] = data.map((d: any) => ({
-              id: d.id,
-              name: d.name,
-              category: d.category,
-              viscosity: d.viscosity,
-              standards: d.standards || '',
-              operatingLife: d.operating_life || '',
-              packaging: d.packaging || '18L Pail, 170kg Barrel',
-              containerType: d.container_type || 'pail-black-gold',
-              imagePath: d.image_url || '/logo.png',
-              application: d.application || '',
-              description: d.description || '',
-            }));
-            setLiveProducts(mapped);
-            localStorage.setItem('monarch_live_products', JSON.stringify(mapped));
+          if (res.ok) {
+            const data = await res.json();
+            if (Array.isArray(data) && data.length > 0) {
+              const mapped: Product[] = data.map((d: any) => ({
+                id: d.id,
+                name: d.name,
+                category: d.category,
+                viscosity: d.viscosity,
+                standards: d.standards || '',
+                operatingLife: d.operating_life || '',
+                packaging: d.packaging || '18L, 170kg',
+                containerType: d.container_type || 'pail-black-gold',
+                imagePath: d.image_url || '/logo.png',
+                application: d.application || '',
+                description: d.description || '',
+              }));
+              setLiveProducts(mapped);
+              localStorage.setItem('monarch_live_products', JSON.stringify(mapped));
+              return;
+            }
           }
-        } catch (err) {
-          console.warn("Using cached catalog", err);
+        } catch (e) {
+          console.warn('Using local catalog', e);
         }
+      }
+
+      // 2. Read from local storage
+      const saved = localStorage.getItem('monarch_live_products');
+      if (saved) {
+        try {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            setLiveProducts(parsed);
+          }
+        } catch (e) {}
       }
     }
 
-    loadDynamicCatalog();
+    syncCatalog();
 
-    // Listen for storage updates across tabs
-    const handleStorageChange = () => {
-      const updated = localStorage.getItem('monarch_live_products');
-      if (updated) setLiveProducts(JSON.parse(updated));
+    // Listen for storage changes when admin updates in another tab
+    const handleStorageUpdate = () => {
+      const saved = localStorage.getItem('monarch_live_products');
+      if (saved) {
+        try {
+          setLiveProducts(JSON.parse(saved));
+        } catch (e) {}
+      }
     };
-    window.addEventListener('storage', handleStorageChange);
-    return () => window.removeEventListener('storage', handleStorageChange);
+
+    window.addEventListener('storage', handleStorageUpdate);
+    return () => window.removeEventListener('storage', handleStorageUpdate);
   }, [defaultProducts]);
 
   const categories = [
@@ -88,9 +107,9 @@ export default function ProductCatalog({ products: defaultProducts, lang }: Cata
     { key: 'coolant', en: 'Coolants', zh: '重负荷冷却液' },
   ];
 
-  const filtered = activeCategory === 'all' 
-    ? liveProducts 
-    : liveProducts.filter(p => p.category === activeCategory);
+  const filtered = activeCategory === 'all'
+    ? liveProducts
+    : liveProducts.filter((p) => p.category === activeCategory);
 
   const handleQuoteSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -112,8 +131,8 @@ export default function ProductCatalog({ products: defaultProducts, lang }: Cata
           {lang === 'EN' ? 'Official Technical Specifications' : '产品技术参数与出厂询价'}
         </h2>
         <p className="text-slate-500 text-sm mt-2">
-          {lang === 'EN' 
-            ? 'Factory-direct formulation and bulk supply for mining, quarries, cement, and construction fleets across Kenya.' 
+          {lang === 'EN'
+            ? 'Factory-direct formulation and bulk supply for mining, quarries, cement, and construction fleets across Kenya.'
             : '工厂直供，按车队用量核算批发报价，支持 LPO 及现场看油。'}
         </p>
 
