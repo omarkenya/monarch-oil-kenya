@@ -47,7 +47,6 @@ export default function AdminDashboard() {
   const [emailInput, setEmailInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
   
-  // Admin & Staff Management State
   const [adminList, setAdminList] = useState<AdminUser[]>(() => {
     if (typeof window !== 'undefined') {
       const saved = localStorage.getItem('monarch_admins_list');
@@ -57,21 +56,17 @@ export default function AdminDashboard() {
         } catch (e) {}
       }
     }
-    return [
-      { email: 'omarkenya4@gmail.com', role: 'Master Admin' }
-    ];
+    return [{ email: 'omarkenya4@gmail.com', role: 'Master Admin' }];
   });
   const [newAdminEmail, setNewAdminEmail] = useState('');
   const [newAdminPassword, setNewAdminPassword] = useState('');
 
-  // Catalog State
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const [cloudStatus, setCloudStatus] = useState<'checking' | 'connected' | 'error'>('checking');
 
-  // Product Form State
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [form, setForm] = useState({
     name: '',
@@ -88,7 +83,6 @@ export default function AdminDashboard() {
     ] as PackagingOption[],
   });
 
-  // Load products from Supabase
   const loadCloudCatalog = async () => {
     setLoading(true);
     setErrorMessage('');
@@ -104,14 +98,16 @@ export default function AdminDashboard() {
         const data = await res.json();
         if (Array.isArray(data) && data.length > 0) {
           const mapped: Product[] = data.map((d: any) => {
-            let opts: PackagingOption[] = [
-              { size: d.packaging || '18L Pail', priceKES: Number(d.price_kes) || 9000 }
-            ];
+            let opts: PackagingOption[] = [];
             if (d.options) {
               try {
                 opts = typeof d.options === 'string' ? JSON.parse(d.options) : d.options;
               } catch (e) {}
             }
+            if (!opts || opts.length === 0) {
+              opts = [{ size: d.packaging || '18L Pail', priceKES: Number(d.price_kes) || 9000 }];
+            }
+
             return {
               id: d.id,
               name: d.name,
@@ -125,6 +121,7 @@ export default function AdminDashboard() {
               options: opts,
             };
           });
+
           setProducts(mapped);
           setCloudStatus('connected');
           setLoading(false);
@@ -145,12 +142,9 @@ export default function AdminDashboard() {
     loadCloudCatalog();
   }, []);
 
-  // Secure Sign In Handler
   const handleLogin = (e: React.FormEvent) => {
     e.preventDefault();
     const cleanEmail = emailInput.trim().toLowerCase();
-
-    // Check against authorized admin list or master email
     const match = adminList.find(a => a.email.toLowerCase() === cleanEmail);
     const isMaster = cleanEmail === 'omarkenya4@gmail.com' && passwordInput.length >= 6;
     const isAuthorizedStaff = match && (!match.password || match.password === passwordInput);
@@ -164,7 +158,6 @@ export default function AdminDashboard() {
     }
   };
 
-  // Add a New Admin / Manager with Password
   const handleCreateAdmin = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newAdminEmail || !newAdminPassword) return;
@@ -235,6 +228,45 @@ export default function AdminDashboard() {
     });
   };
 
+  // Push All Initial Brochure Products to Supabase Cloud
+  const handleSeedBrochureToCloud = async () => {
+    if (!confirm('Sync full price list with all packaging options to Supabase cloud?')) return;
+    setLoading(true);
+    try {
+      for (const p of initialProducts) {
+        await fetch(`${SUPABASE_URL}/rest/v1/products`, {
+          method: 'POST',
+          headers: {
+            apikey: SUPABASE_KEY,
+            Authorization: `Bearer ${SUPABASE_KEY}`,
+            'Content-Type': 'application/json',
+            'Prefer': 'resolution=merge-duplicates',
+          },
+          body: JSON.stringify({
+            id: p.id,
+            name: p.name,
+            category: p.category,
+            viscosity: p.viscosity,
+            standards: p.standards,
+            packaging: p.options[0]?.size || 'Standard',
+            price_kes: p.options[0]?.priceKES || 0,
+            options: p.options,
+            image_url: p.imagePath || '/logo.png',
+            application: p.application,
+            description: p.description,
+          }),
+        });
+      }
+      setMessage('All products and packaging options are now live in Supabase cloud!');
+      loadCloudCatalog();
+    } catch (err: any) {
+      setErrorMessage('Sync error: ' + err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // TRUE CLOUD UPSERT (Handles both old products and new products!)
   const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage('');
@@ -246,58 +278,40 @@ export default function AdminDashboard() {
     setLoading(true);
 
     try {
-      if (editingProduct) {
-        const res = await fetch(`${SUPABASE_URL}/rest/v1/products?id=eq.${encodeURIComponent(editingProduct.id)}`, {
-          method: 'PATCH',
-          headers: {
-            apikey: SUPABASE_KEY,
-            Authorization: `Bearer ${SUPABASE_KEY}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            name: form.name,
-            category: form.category,
-            viscosity: form.viscosity,
-            standards: form.standards,
-            packaging: form.options[0]?.size || 'Standard',
-            price_kes: form.options[0]?.priceKES || 0,
-            options: form.options,
-            image_url: form.imagePath || '/logo.png',
-            application: form.application,
-            description: form.description,
-          }),
-        });
+      // If editing an existing product, keep its original ID so we overwrite it.
+      // If creating new, generate a new ID.
+      const targetId = editingProduct ? editingProduct.id : ('prod-' + Date.now());
 
-        if (!res.ok) throw new Error('Failed to update in Supabase');
-        setMessage(`Updated "${form.name}" across all devices!`);
-        setEditingProduct(null);
-      } else {
-        const newId = 'prod-' + Date.now();
-        const res = await fetch(`${SUPABASE_URL}/rest/v1/products`, {
-          method: 'POST',
-          headers: {
-            apikey: SUPABASE_KEY,
-            Authorization: `Bearer ${SUPABASE_KEY}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            id: newId,
-            name: form.name,
-            category: form.category,
-            viscosity: form.viscosity,
-            standards: form.standards,
-            packaging: form.options[0]?.size || 'Standard',
-            price_kes: form.options[0]?.priceKES || 0,
-            options: form.options,
-            image_url: form.imagePath || '/logo.png',
-            application: form.application,
-            description: form.description,
-          }),
-        });
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/products`, {
+        method: 'POST',
+        headers: {
+          apikey: SUPABASE_KEY,
+          Authorization: `Bearer ${SUPABASE_KEY}`,
+          'Content-Type': 'application/json',
+          'Prefer': 'resolution=merge-duplicates',
+        },
+        body: JSON.stringify({
+          id: targetId,
+          name: form.name,
+          category: form.category,
+          viscosity: form.viscosity,
+          standards: form.standards,
+          packaging: form.options[0]?.size || 'Standard',
+          price_kes: form.options[0]?.priceKES || 0,
+          options: form.options,
+          image_url: form.imagePath || '/logo.png',
+          application: form.application,
+          description: form.description,
+        }),
+      });
 
-        if (!res.ok) throw new Error('Failed to save to Supabase');
-        setMessage(`Published "${form.name}" live to Athi River store!`);
+      if (!res.ok) {
+        const errJson = await res.json();
+        throw new Error(errJson.message || 'Failed to save to Supabase');
       }
+
+      setMessage(`Published "${form.name}" live to Athi River store!`);
+      setEditingProduct(null);
 
       setForm({
         name: '',
@@ -366,9 +380,6 @@ export default function AdminDashboard() {
     }
   };
 
-  // =========================================================================
-  // LOGIN SCREEN (CLEAN, NO PERSONAL EMAIL LEAKS)
-  // =========================================================================
   if (!isLoggedIn) {
     return (
       <div className="min-h-screen bg-slate-950 flex items-center justify-center p-6 font-sans">
@@ -428,19 +439,15 @@ export default function AdminDashboard() {
     );
   }
 
-  // =========================================================================
-  // ADMIN DASHBOARD
-  // =========================================================================
   return (
     <div className="min-h-screen bg-slate-50 font-sans p-6 md:p-10">
       <div className="max-w-7xl mx-auto space-y-8">
-        {/* Header Bar */}
         <div className="flex flex-wrap justify-between items-center gap-4 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
           <div>
             <div className="text-[11px] font-bold text-[#8B0032] tracking-wider uppercase">
               Athi River Plant (Near Toptank Greyland)
             </div>
-            <h1 className="text-2xl font-black text-slate-900">Packaging & Price Manager</h1>
+            <h1 className="text-2xl font-black text-slate-900">Packaging &amp; Price Manager</h1>
             <div className="flex items-center gap-2 mt-1">
               <span className="text-xs text-slate-500">Active Staff: {currentAdminEmail}</span>
               <span className="text-slate-300">•</span>
@@ -456,6 +463,14 @@ export default function AdminDashboard() {
             </div>
           </div>
           <div className="flex items-center gap-3">
+            <button
+              onClick={handleSeedBrochureToCloud}
+              disabled={loading}
+              className="bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold px-3 py-2 rounded-lg flex items-center gap-1.5 transition-colors"
+              title="Sync full price list to Supabase"
+            >
+              <RefreshCw size={13} className={loading ? 'animate-spin' : ''} /> Sync Price List to Cloud
+            </button>
             <Link
               href="/"
               className="bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold px-4 py-2 rounded-lg transition-colors"
@@ -483,25 +498,20 @@ export default function AdminDashboard() {
           </div>
         )}
 
-        {/* =========================================================================
-            ADMIN & STAFF MANAGEMENT SECTION
-            ========================================================================= */}
+        {/* Staff Management */}
         <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
-          <div className="flex flex-wrap justify-between items-center gap-4 mb-4 pb-3 border-b border-slate-100">
-            <div>
-              <h2 className="text-base font-black text-slate-900 flex items-center gap-2">
-                <UserCheck size={18} className="text-[#8B0032]" /> Authorized Admins &amp; Staff Passwords
-              </h2>
-              <p className="text-xs text-slate-500">Authorize other managers to log in and manage prices without sharing master keys.</p>
-            </div>
+          <div className="mb-4 pb-3 border-b border-slate-100">
+            <h2 className="text-base font-black text-slate-900 flex items-center gap-2">
+              <UserCheck size={18} className="text-[#8B0032]" /> Authorized Staff Accounts
+            </h2>
+            <p className="text-xs text-slate-500">Add other plant managers and set their passwords.</p>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
-            {/* Add New Admin Form */}
             <form onSubmit={handleCreateAdmin} className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3 text-xs">
-              <div className="font-bold text-slate-800">Add New Manager / Staff Account:</div>
+              <div className="font-bold text-slate-800">Add New Manager / Staff:</div>
               <div>
-                <label className="block text-slate-600 mb-1">New Manager Email</label>
+                <label className="block text-slate-600 mb-1">Email</label>
                 <input
                   required
                   type="email"
@@ -526,13 +536,12 @@ export default function AdminDashboard() {
                 type="submit"
                 className="bg-slate-900 hover:bg-slate-800 text-white font-bold py-2 px-4 rounded-lg flex items-center gap-1.5 transition-colors"
               >
-                <KeyRound size={13} /> Grant Admin Access
+                <KeyRound size={13} /> Grant Access
               </button>
             </form>
 
-            {/* List of Active Admins */}
             <div className="space-y-2">
-              <div className="font-bold text-slate-800 text-xs">Currently Authorized Accounts:</div>
+              <div className="font-bold text-slate-800 text-xs">Authorized Accounts:</div>
               <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl bg-white overflow-hidden">
                 {adminList.map((adm, i) => (
                   <div key={i} className="p-3 flex justify-between items-center text-xs">
@@ -545,7 +554,7 @@ export default function AdminDashboard() {
                         onClick={() => handleRemoveAdmin(adm.email)}
                         className="text-red-500 hover:text-red-700 text-xs font-bold"
                       >
-                        Revoke Access
+                        Revoke
                       </button>
                     )}
                   </div>
@@ -555,9 +564,7 @@ export default function AdminDashboard() {
           </div>
         </div>
 
-        {/* =========================================================================
-            CATALOG MANAGEMENT (PRODUCTS, PACKAGING & PRICES)
-            ========================================================================= */}
+        {/* Catalog Manager */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           {/* Add / Edit Form */}
           <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm h-fit">
@@ -614,7 +621,7 @@ export default function AdminDashboard() {
                 >
                   <option value="engine">Diesel Engine Oil</option>
                   <option value="hydraulic">Hydraulic Oil</option>
-                  <option value="drivetrain">Gear & Transmission Oil</option>
+                  <option value="drivetrain">Gear &amp; Transmission Oil</option>
                   <option value="industrial">Industrial Gear Oil</option>
                   <option value="grease">Heavy Industrial Grease</option>
                   <option value="specialty">Specialty Fluids</option>
