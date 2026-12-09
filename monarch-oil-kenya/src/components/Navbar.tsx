@@ -11,7 +11,7 @@ interface NavbarProps {
 export default function Navbar({ lang, setLang }: NavbarProps) {
   return (
     <>
-      {/* Top Notice Bar */}
+      {/* Top Notice Bar (No staff links shown to the public) */}
       <div className="bg-[#0b132b] text-slate-300 text-xs py-2 px-6 flex justify-between items-center flex-wrap gap-2 border-b border-slate-800">
         <div className="flex items-center gap-2">
           <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
@@ -29,9 +29,6 @@ export default function Navbar({ lang, setLang }: NavbarProps) {
           >
             <MessageSquare size={13} /> WhatsApp: +254 740 506 085
           </a>
-          <Link href="/admin" className="text-slate-400 hover:text-white underline">
-            Staff Portal
-          </Link>
         </div>
       </div>
 
