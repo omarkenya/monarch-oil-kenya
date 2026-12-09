@@ -1,10 +1,7 @@
 "use client";
-import React, { useState, useEffect } from 'react';
-import { initialProducts, Product } from '@/data/products';
+import React, { useState } from 'react';
+import { initialProducts, Product, PackagingOption } from '@/data/products';
 import { ShoppingCart, Send, CheckCircle2, Plus, Minus, Trash2, X, PhoneCall } from 'lucide-react';
-
-const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://cdjhllxpqwjpbsfncbvc.supabase.co";
-const SUPABASE_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "sb_publishable_-INMlNgW9Dmq9-fLNLmD0Q_uCPPY89H";
 
 interface CatalogProps {
   products: Product[];
@@ -12,94 +9,97 @@ interface CatalogProps {
 }
 
 interface CartItem {
-  product: Product;
+  productId: string;
+  name: string;
+  selectedSize: string;
+  unitPrice: number;
   quantity: number;
 }
 
-export default function ProductCatalog({ products: defaultProducts, lang }: CatalogProps) {
+export default function ProductCatalog({ lang }: CatalogProps) {
   const [activeCategory, setActiveCategory] = useState<string>('all');
-  const [liveProducts, setLiveProducts] = useState<Product[]>(defaultProducts);
   
-  // Shopping Cart State
+  // Track selected packaging option per product (defaults to first option)
+  const [selectedVariants, setSelectedVariants] = useState<Record<string, PackagingOption>>(() => {
+    const initial: Record<string, PackagingOption> = {};
+    initialProducts.forEach((p) => {
+      if (p.options && p.options.length > 0) {
+        initial[p.id] = p.options[0];
+      }
+    });
+    return initial;
+  });
+
+  // Cart & Order State
   const [cart, setCart] = useState<CartItem[]>([]);
   const [isCartOpen, setIsCartOpen] = useState(false);
-  const [isMpesaModalOpen, setIsMpesaModalOpen] = useState(false);
-  const [mpesaPhone, setMpesaPhone] = useState('');
-  const [deliveryLocation, setDeliveryLocation] = useState('');
-  const [orderSuccess, setOrderSuccess] = useState(false);
+  const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
+  const [confirmedOrder, setConfirmedOrder] = useState<{
+    orderId: string;
+    phone: string;
+    location: string;
+    items: CartItem[];
+    total: number;
+  } | null>(null);
 
-  // Load from Supabase on mount
-  useEffect(() => {
-    async function fetchCloudProducts() {
-      try {
-        const res = await fetch(`${SUPABASE_URL}/rest/v1/products?select=*&order=created_at.desc`, {
-          headers: {
-            apikey: SUPABASE_KEY,
-            Authorization: `Bearer ${SUPABASE_KEY}`,
-          },
-        });
-
-        if (res.ok) {
-          const data = await res.json();
-          if (Array.isArray(data) && data.length > 0) {
-            const mapped: Product[] = data.map((d: any) => ({
-              id: d.id,
-              name: d.name,
-              category: d.category,
-              viscosity: d.viscosity,
-              standards: d.standards || '',
-              operatingLife: d.operating_life || '',
-              packaging: d.packaging || '18L, 170kg',
-              containerType: 'pail-black-gold',
-              priceKES: Number(d.price_kes) || 9800,
-              imagePath: d.image_url || '/logo.png',
-              application: d.application || '',
-              description: d.description || '',
-            }));
-            setLiveProducts(mapped);
-          }
-        }
-      } catch (err) {
-        console.warn('Using default brochure items', err);
-      }
-    }
-
-    fetchCloudProducts();
-  }, []);
+  const [checkoutForm, setCheckoutForm] = useState({
+    name: '',
+    phone: '',
+    location: '',
+  });
 
   const categories = [
-    { key: 'all', en: 'All Products', zh: '全部产品' },
-    { key: 'engine', en: 'Engine Oils', zh: '重负荷柴机油' },
-    { key: 'hydraulic', en: 'Hydraulic Oils', zh: '液压系统油' },
-    { key: 'drivetrain', en: 'TO-4 & Gear', zh: '传动与齿轮油' },
-    { key: 'industrial', en: 'Industrial Gear', zh: '工业齿轮油' },
-    { key: 'grease', en: 'Greases', zh: '特种润滑脂' },
-    { key: 'coolant', en: 'Coolants', zh: '重负荷冷却液' },
+    { key: 'all', en: 'All Products', zh: '全部价格表产品' },
+    { key: 'hydraulic', en: 'Hydraulic Oils (HM 68# / 46#)', zh: '抗磨液压油' },
+    { key: 'engine', en: 'Diesel Engine Oils (CI-4)', zh: '柴机油' },
+    { key: 'drivetrain', en: 'Gear & Transmission', zh: '齿轮油与传动油' },
+    { key: 'industrial', en: 'Industrial Gear (L-CKD)', zh: '工业齿轮油' },
+    { key: 'grease', en: 'Greases (Lithium & HT)', zh: '特种高温与极压润滑脂' },
+    { key: 'specialty', en: 'Specialty Fluids', zh: '空压机油与特种油品' },
   ];
 
   const filtered = activeCategory === 'all'
-    ? liveProducts
-    : liveProducts.filter((p) => p.category === activeCategory);
+    ? initialProducts
+    : initialProducts.filter((p) => p.category === activeCategory);
 
-  // Cart Functions
-  const addToCart = (product: Product) => {
+  // Switch packaging variant
+  const handleSelectVariant = (productId: string, opt: PackagingOption) => {
+    setSelectedVariants((prev) => ({ ...prev, [productId]: opt }));
+  };
+
+  // Add to Cart
+  const handleAddToCart = (product: Product) => {
+    const variant = selectedVariants[product.id] || product.options[0];
+    const cartKey = `${product.id}-${variant.size}`;
+
     setCart((prev) => {
-      const existing = prev.find((item) => item.product.id === product.id);
+      const existing = prev.find((item) => `${item.productId}-${item.selectedSize}` === cartKey);
       if (existing) {
         return prev.map((item) =>
-          item.product.id === product.id ? { ...item, quantity: item.quantity + 1 } : item
+          `${item.productId}-${item.selectedSize}` === cartKey
+            ? { ...item, quantity: item.quantity + 1 }
+            : item
         );
       }
-      return [...prev, { product, quantity: 1 }];
+      return [
+        ...prev,
+        {
+          productId: product.id,
+          name: product.name,
+          selectedSize: variant.size,
+          unitPrice: variant.priceKES,
+          quantity: 1,
+        },
+      ];
     });
     setIsCartOpen(true);
   };
 
-  const updateQuantity = (id: string, delta: number) => {
+  const updateQuantity = (cartKey: string, delta: number) => {
     setCart((prev) =>
       prev
         .map((item) => {
-          if (item.product.id === id) {
+          if (`${item.productId}-${item.selectedSize}` === cartKey) {
             const newQty = item.quantity + delta;
             return newQty > 0 ? { ...item, quantity: newQty } : null;
           }
@@ -109,56 +109,61 @@ export default function ProductCatalog({ products: defaultProducts, lang }: Cata
     );
   };
 
-  const removeFromCart = (id: string) => {
-    setCart((prev) => prev.filter((item) => item.product.id !== id));
+  const removeFromCart = (cartKey: string) => {
+    setCart((prev) => prev.filter((item) => `${item.productId}-${item.selectedSize}` !== cartKey));
   };
 
-  const cartTotalKES = cart.reduce((sum, item) => sum + (item.product.priceKES || 0) * item.quantity, 0);
+  const cartTotalKES = cart.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
 
-  const handleMpesaSubmit = (e: React.FormEvent) => {
+  const handleCheckoutSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    setOrderSuccess(true);
-    setTimeout(() => {
-      setOrderSuccess(false);
-      setIsMpesaModalOpen(false);
-      setCart([]);
-      setIsCartOpen(false);
-    }, 3500);
+    if (!checkoutForm.phone) return;
+
+    const orderNum = 'MON-' + Math.floor(1000 + Math.random() * 9000);
+    setConfirmedOrder({
+      orderId: orderNum,
+      phone: checkoutForm.phone,
+      location: checkoutForm.location || 'Athi River / Nairobi',
+      items: [...cart],
+      total: cartTotalKES,
+    });
+    setIsCheckoutOpen(false);
+    setCart([]);
   };
 
   return (
-    <section id="products" className="py-16 px-6 max-w-7xl mx-auto relative">
-      {/* Floating Cart Launcher Button */}
-      {cart.length > 0 && (
+    <section id="products" className="py-16 px-6 max-w-7xl mx-auto relative font-sans">
+      {/* Floating Cart Button */}
+      {cart.length > 0 && !isCartOpen && (
         <button
           onClick={() => setIsCartOpen(true)}
-          className="fixed bottom-24 left-6 z-40 bg-slate-900 hover:bg-slate-800 text-white px-4 py-3 rounded-2xl shadow-2xl flex items-center gap-3 border border-amber-400 animate-bounce"
+          className="fixed bottom-24 left-6 z-40 bg-[#8B0032] hover:bg-[#6b0026] text-white px-5 py-3 rounded-2xl shadow-2xl flex items-center gap-3 border border-amber-400 animate-bounce transition-transform"
         >
-          <ShoppingCart size={18} className="text-amber-400" />
+          <ShoppingCart size={20} className="text-amber-300" />
           <div className="text-left">
-            <div className="text-[10px] text-slate-400 uppercase font-bold">Your Fleet Cart</div>
-            <div className="text-xs font-black text-amber-300">
-              {cart.reduce((s, i) => s + i.quantity, 0)} Items • KES {cartTotalKES.toLocaleString()}
+            <div className="text-[10px] text-amber-200 uppercase font-black">Fleet Cart Ready</div>
+            <div className="text-xs font-black text-white">
+              {cart.reduce((s, i) => s + i.quantity, 0)} Items • KSH {cartTotalKES.toLocaleString()}
             </div>
           </div>
         </button>
       )}
 
-      {/* Catalog Title */}
+      {/* Header */}
       <div className="text-center mb-12">
         <span className="text-xs font-extrabold text-[#8B0032] tracking-widest uppercase">
-          {lang === 'EN' ? 'Factory Direct Pricing & Shop' : '阿西河工厂直销价格'}
+          {lang === 'EN' ? 'Official Factory Price List' : '官方出厂价格表'}
         </span>
-        <h2 className="text-3xl font-black text-[#1a1d24] mt-1">
-          {lang === 'EN' ? 'Official Price List & Online Fleet Orders' : '官方出厂报价表与在线订购'}
+        <h2 className="text-3xl md:text-4xl font-black text-[#1a1d24] mt-1">
+          {lang === 'EN' ? 'Transparent Packaging & Unit Pricing' : '标准规格包装与出厂单价'}
         </h2>
-        <p className="text-slate-500 text-sm mt-2">
+        <p className="text-slate-500 text-sm mt-2 max-w-2xl mx-auto">
           {lang === 'EN'
-            ? 'Transparent factory pricing for mining, quarries, cement plants, and earthmovers. VAT invoices and M-Pesa orders supported.'
-            : '工厂出厂透明价格，支持现场看油提货、LPO 结算与 M-Pesa 在线支付。'}
+            ? 'Factory-direct wholesale pricing from our Athi River Blending & Production Plant (Near Toptank Greyland, off Mombasa Road). Choose your packaging size below.'
+            : '阿西河工厂直销出厂价（靠近 Toptank Greyland）。点击下方规格按钮可即时查看各包装价格。'}
         </p>
 
-        {/* Filter Buttons */}
+        {/* Categories */}
         <div className="flex flex-wrap justify-center gap-2 mt-8">
           {categories.map((c) => (
             <button
@@ -176,86 +181,109 @@ export default function ProductCatalog({ products: defaultProducts, lang }: Cata
         </div>
       </div>
 
-      {/* Product Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-        {filtered.map((p) => (
-          <div
-            key={p.id}
-            className="bg-white rounded-2xl border border-slate-200 overflow-hidden hover:shadow-xl transition-all flex flex-col justify-between group"
-          >
-            <div>
-              {/* Product Visual Container */}
-              <div className="bg-slate-50 border-b border-slate-100 p-6 flex flex-col items-center justify-center relative min-h-[220px]">
-                <span className="absolute top-3 left-3 bg-[#1a1d24] text-white text-[10px] font-bold px-2.5 py-0.5 rounded uppercase">
-                  {p.category}
-                </span>
-                <span className="absolute top-3 right-3 bg-amber-400 text-slate-950 text-[10px] font-black px-2 py-0.5 rounded shadow-sm">
-                  In Stock
-                </span>
+      {/* Product Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        {filtered.map((p) => {
+          const currentVariant = selectedVariants[p.id] || p.options[0];
 
-                <img
-                  src={p.imagePath || '/logo.png'}
-                  alt={p.name}
-                  className="max-h-40 max-w-full object-contain filter drop-shadow-md group-hover:scale-105 transition-transform"
-                  onError={(e: any) => {
-                    e.currentTarget.onerror = null;
-                    e.currentTarget.src = '/logo.png';
-                  }}
-                />
-              </div>
+          return (
+            <div
+              key={p.id}
+              className="bg-white rounded-2xl border border-slate-200 overflow-hidden hover:shadow-xl transition-all flex flex-col justify-between group"
+            >
+              <div>
+                <div className="bg-slate-50 border-b border-slate-100 p-5 flex flex-col items-center justify-center relative min-h-[190px]">
+                  <span className="absolute top-3 left-3 bg-[#1a1d24] text-white text-[10px] font-bold px-2.5 py-0.5 rounded uppercase">
+                    {p.category}
+                  </span>
+                  <span className="absolute top-3 right-3 bg-amber-400 text-slate-950 text-[10px] font-black px-2.5 py-0.5 rounded shadow-sm">
+                    {currentVariant.size}
+                  </span>
 
-              {/* Specs & Pricing Details */}
-              <div className="p-6">
-                <div className="flex justify-between items-baseline mb-2">
-                  <div className="text-xl md:text-2xl font-black text-[#8B0032]">
-                    KES {p.priceKES ? p.priceKES.toLocaleString() : '10,500'}
-                    <span className="text-[11px] font-normal text-slate-500 ml-1">
-                      / {p.packaging.split(',')[0] || '18L Pail'}
+                  <img
+                    src={p.imagePath || '/logo.png'}
+                    alt={p.name}
+                    className="max-h-36 max-w-full object-contain filter drop-shadow-md group-hover:scale-105 transition-transform"
+                    onError={(e: any) => {
+                      e.currentTarget.onerror = null;
+                      e.currentTarget.src = '/logo.png';
+                    }}
+                  />
+                </div>
+
+                <div className="p-6">
+                  {/* Dynamic Price Display */}
+                  <div className="flex justify-between items-baseline mb-2">
+                    <div className="text-2xl font-black text-[#8B0032]">
+                      KSH {currentVariant.priceKES.toLocaleString()}
+                    </div>
+                    <span className="text-[11px] font-bold text-slate-500 uppercase">
+                      / {currentVariant.size}
                     </span>
                   </div>
-                  <span className="text-[10px] text-slate-400 font-bold uppercase">Excl. VAT</span>
+
+                  <h3 className="font-extrabold text-[#1a1d24] text-base leading-snug mb-3">{p.name}</h3>
+
+                  {/* Packaging Options Selector Buttons */}
+                  <div className="mb-4">
+                    <div className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mb-1.5">
+                      Select Packaging Size:
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {p.options.map((opt) => {
+                        const isSelected = currentVariant.size === opt.size;
+                        return (
+                          <button
+                            key={opt.size}
+                            onClick={() => handleSelectVariant(p.id, opt)}
+                            className={`text-[11px] font-bold px-2.5 py-1.5 rounded-lg border transition-all ${
+                              isSelected
+                                ? 'bg-slate-900 text-amber-300 border-slate-900 shadow-sm'
+                                : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-slate-300'
+                            }`}
+                          >
+                            {opt.size}: <span className="font-mono">KSH {opt.priceKES.toLocaleString()}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="text-xs text-slate-600 space-y-1 mb-3">
+                    <div><strong className="text-slate-800">Grade / Model:</strong> {p.model}</div>
+                    <div><strong className="text-slate-800">Specification:</strong> {p.standards}</div>
+                  </div>
+
+                  <p className="text-xs text-slate-500 leading-relaxed border-t border-slate-100 pt-3">{p.description}</p>
                 </div>
+              </div>
 
-                <h3 className="font-extrabold text-[#1a1d24] text-base leading-snug mb-2">{p.name}</h3>
+              {/* Action Buttons */}
+              <div className="p-6 pt-0 space-y-2">
+                <button
+                  onClick={() => handleAddToCart(p)}
+                  className="w-full bg-[#8B0032] hover:bg-[#6b0026] text-white text-xs font-bold py-3 rounded-xl flex items-center justify-center gap-2 transition-colors shadow-sm"
+                >
+                  <ShoppingCart size={15} /> Add {currentVariant.size} (KSH {currentVariant.priceKES.toLocaleString()})
+                </button>
 
-                <div className="text-xs text-slate-600 space-y-1 mb-4">
-                  <div><strong className="text-slate-800">Viscosity:</strong> {p.viscosity}</div>
-                  <div><strong className="text-slate-800">Approvals:</strong> {p.standards}</div>
-                  <div><strong className="text-slate-800">Drain Life:</strong> {p.operatingLife}</div>
-                  <div><strong className="text-slate-800">Packaging:</strong> {p.packaging}</div>
-                </div>
-
-                <p className="text-xs text-slate-500 leading-relaxed border-t border-slate-100 pt-3">{p.description}</p>
+                <a
+                  href={`https://wa.me/254740506085?text=${encodeURIComponent(
+                    `Hello Monarch Plant Desk (Athi River), I want to order: ${p.name} (${currentVariant.size} @ KSH ${currentVariant.priceKES.toLocaleString()}). Please confirm delivery & dispatch.`
+                  )}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold py-2.5 rounded-xl flex items-center justify-center gap-1.5 transition-colors block text-center"
+                >
+                  <Send size={13} /> Order via WhatsApp (+254 740 506 085)
+                </a>
               </div>
             </div>
-
-            {/* E-Commerce Buttons */}
-            <div className="p-6 pt-0 space-y-2">
-              <button
-                onClick={() => addToCart(p)}
-                className="w-full bg-[#8B0032] hover:bg-[#6b0026] text-white text-xs font-bold py-3 rounded-xl flex items-center justify-center gap-2 transition-colors shadow-sm"
-              >
-                <ShoppingCart size={14} /> {lang === 'EN' ? '+ Add to Fleet Cart' : '+ 加入购物车'}
-              </button>
-
-              <a
-                href={`https://wa.me/254740506085?text=${encodeURIComponent(
-                  `Hello Monarch Plant Desk, I want to order: ${p.name} (${p.viscosity}) at KES ${p.priceKES ? p.priceKES.toLocaleString() : '10,500'}. Please send M-Pesa Till / Bank Details.`
-                )}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold py-2.5 rounded-xl flex items-center justify-center gap-1.5 transition-colors block text-center"
-              >
-                <Send size={13} /> {lang === 'EN' ? 'Order Instantly via WhatsApp' : '微信 / WhatsApp 快速下单'}
-              </a>
-            </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
-      {/* =========================================================================
-          E-COMMERCE SLIDE-OVER CART DRAWER
-          ========================================================================= */}
+      {/* Cart Drawer */}
       {isCartOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex justify-end">
           <div className="w-full max-w-md bg-white h-full shadow-2xl flex flex-col justify-between p-6 overflow-y-auto">
@@ -263,87 +291,82 @@ export default function ProductCatalog({ products: defaultProducts, lang }: Cata
               <div className="flex justify-between items-center pb-4 border-b border-slate-100">
                 <div className="flex items-center gap-2">
                   <ShoppingCart className="text-[#8B0032]" size={20} />
-                  <h3 className="font-black text-slate-900 text-lg">Your Fleet Cart</h3>
+                  <h3 className="font-black text-slate-900 text-lg">Your Fleet Order</h3>
                 </div>
-                <button
-                  onClick={() => setIsCartOpen(false)}
-                  className="p-1 rounded-lg text-slate-400 hover:text-slate-800"
-                >
+                <button onClick={() => setIsCartOpen(false)} className="text-slate-400 hover:text-slate-800">
                   <X size={20} />
                 </button>
               </div>
 
-              {/* Items List */}
               {cart.length === 0 ? (
                 <div className="py-16 text-center text-slate-400 text-xs">
                   <ShoppingCart size={40} className="mx-auto mb-3 opacity-30" />
-                  Your cart is empty. Click &quot;+ Add to Fleet Cart&quot; on any product.
+                  Your cart is empty. Click &quot;Add&quot; on any product above.
                 </div>
               ) : (
                 <div className="divide-y divide-slate-100 my-4">
-                  {cart.map((item) => (
-                    <div key={item.product.id} className="py-3 flex justify-between items-center text-xs">
-                      <div className="flex-1 pr-3">
-                        <div className="font-bold text-slate-800">{item.product.name}</div>
-                        <div className="text-[11px] text-slate-500 font-mono">
-                          KES {item.product.priceKES?.toLocaleString()} each
+                  {cart.map((item) => {
+                    const cartKey = `${item.productId}-${item.selectedSize}`;
+                    return (
+                      <div key={cartKey} className="py-3 flex justify-between items-center text-xs">
+                        <div className="flex-1 pr-3">
+                          <div className="font-bold text-slate-800">{item.name}</div>
+                          <div className="text-[11px] text-slate-500">{item.selectedSize}</div>
+                          <div className="text-[11px] text-[#8B0032] font-black mt-0.5">
+                            KSH {item.unitPrice.toLocaleString()} x {item.quantity} = KSH {(item.unitPrice * item.quantity).toLocaleString()}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            onClick={() => updateQuantity(cartKey, -1)}
+                            className="w-6 h-6 rounded bg-slate-100 text-slate-700 flex items-center justify-center font-bold"
+                          >
+                            <Minus size={12} />
+                          </button>
+                          <span className="font-bold w-5 text-center">{item.quantity}</span>
+                          <button
+                            onClick={() => updateQuantity(cartKey, 1)}
+                            className="w-6 h-6 rounded bg-slate-100 text-slate-700 flex items-center justify-center font-bold"
+                          >
+                            <Plus size={12} />
+                          </button>
+                          <button onClick={() => removeFromCart(cartKey)} className="text-red-500 hover:text-red-700 ml-1">
+                            <Trash2 size={14} />
+                          </button>
                         </div>
                       </div>
-
-                      <div className="flex items-center gap-2">
-                        <button
-                          onClick={() => updateQuantity(item.product.id, -1)}
-                          className="w-6 h-6 rounded bg-slate-100 text-slate-700 flex items-center justify-center font-bold"
-                        >
-                          <Minus size={12} />
-                        </button>
-                        <span className="font-bold w-5 text-center">{item.quantity}</span>
-                        <button
-                          onClick={() => updateQuantity(item.product.id, 1)}
-                          className="w-6 h-6 rounded bg-slate-100 text-slate-700 flex items-center justify-center font-bold"
-                        >
-                          <Plus size={12} />
-                        </button>
-                        <button
-                          onClick={() => removeFromCart(item.product.id)}
-                          className="text-red-500 hover:text-red-700 ml-2"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
 
-            {/* Cart Footer */}
             {cart.length > 0 && (
               <div className="pt-4 border-t border-slate-100 space-y-3">
                 <div className="flex justify-between items-center text-sm font-bold text-slate-700">
-                  <span>Subtotal:</span>
-                  <span className="text-xl font-black text-[#8B0032]">KES {cartTotalKES.toLocaleString()}</span>
+                  <span>Total Order:</span>
+                  <span className="text-2xl font-black text-[#8B0032]">KSH {cartTotalKES.toLocaleString()}</span>
                 </div>
-                <div className="text-[10px] text-slate-400 text-right">Direct factory invoice generated upon dispatch</div>
 
                 <button
-                  onClick={() => setIsMpesaModalOpen(true)}
-                  className="w-full bg-[#2e7d32] hover:bg-emerald-800 text-white font-bold py-3.5 rounded-xl flex items-center justify-center gap-2 text-xs shadow-md"
+                  onClick={() => setIsCheckoutOpen(true)}
+                  className="w-full bg-[#2e7d32] hover:bg-emerald-800 text-white font-black py-3.5 rounded-xl flex items-center justify-center gap-2 text-xs shadow-md"
                 >
-                  📱 Pay with Lipa Na M-Pesa
+                  Proceed to Order Placement &amp; Delivery
                 </button>
 
                 <a
                   href={`https://wa.me/254740506085?text=${encodeURIComponent(
-                    `Hello Monarch Plant Desk, I want to confirm my order:\n\n${cart
-                      .map((i) => `• ${i.quantity}x ${i.product.name} @ KES ${(i.product.priceKES * i.quantity).toLocaleString()}`)
-                      .join('\n')}\n\nTotal: KES ${cartTotalKES.toLocaleString()}\n\nPlease issue invoice & delivery schedule.`
+                    `Hello Monarch Plant Desk (Athi River), I want to place an order:\n\n${cart
+                      .map((i) => `• ${i.quantity}x ${i.name} [${i.selectedSize}] @ KSH ${(i.unitPrice * i.quantity).toLocaleString()}`)
+                      .join('\n')}\n\nTotal Order Value: KSH ${cartTotalKES.toLocaleString()}\n\nPlease issue invoice & dispatch schedule.`
                   )}`}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 rounded-xl flex items-center justify-center gap-2 text-xs block text-center"
                 >
-                  <Send size={14} /> Confirm Order via WhatsApp
+                  <Send size={14} /> Send Order Slip to Factory WhatsApp
                 </a>
               </div>
             )}
@@ -351,14 +374,12 @@ export default function ProductCatalog({ products: defaultProducts, lang }: Cata
         </div>
       )}
 
-      {/* =========================================================================
-          M-PESA CHECKOUT POPUP MODAL
-          ========================================================================= */}
-      {isMpesaModalOpen && (
+      {/* Checkout Modal */}
+      {isCheckoutOpen && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl relative text-xs">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl relative text-xs">
             <button
-              onClick={() => setIsMpesaModalOpen(false)}
+              onClick={() => setIsCheckoutOpen(false)}
               className="absolute top-4 right-4 text-slate-400 hover:text-slate-800 text-lg font-bold"
             >
               &times;
@@ -366,54 +387,132 @@ export default function ProductCatalog({ products: defaultProducts, lang }: Cata
 
             <div className="text-center mb-4">
               <span className="bg-emerald-100 text-emerald-800 font-black px-3 py-1 rounded-full text-[10px] uppercase">
-                Lipa Na M-Pesa Instant Checkout
+                Athi River Plant Procurement
               </span>
-              <h3 className="font-black text-slate-900 text-base mt-2">Enter M-Pesa Phone Number</h3>
-              <div className="text-lg font-black text-[#8B0032] mt-1">KES {cartTotalKES.toLocaleString()}</div>
+              <h3 className="font-black text-slate-900 text-lg mt-2">Delivery Details</h3>
+              <div className="text-xl font-black text-[#8B0032] mt-1">Total: KSH {cartTotalKES.toLocaleString()}</div>
             </div>
 
-            {orderSuccess ? (
-              <div className="py-6 text-center text-emerald-600">
-                <CheckCircle2 size={44} className="mx-auto mb-2 animate-bounce" />
-                <p className="font-bold text-sm">STK Push Prompted!</p>
-                <p className="text-[11px] text-slate-500 mt-1">
-                  Check your phone to enter your M-Pesa PIN. Your order will be prepared at Athi River!
-                </p>
+            <form onSubmit={handleCheckoutSubmit} className="space-y-3">
+              <div>
+                <label className="font-bold text-slate-700 block mb-1">Company / Customer Name</label>
+                <input
+                  required
+                  type="text"
+                  placeholder="e.g. Athi River Quarries / Contact Name"
+                  value={checkoutForm.name}
+                  onChange={(e) => setCheckoutForm({ ...checkoutForm, name: e.target.value })}
+                  className="w-full border border-slate-300 rounded-lg p-2.5 focus:outline-[#8B0032]"
+                />
               </div>
-            ) : (
-              <form onSubmit={handleMpesaSubmit} className="space-y-3">
-                <div>
-                  <label className="font-bold text-slate-700 block mb-1">Safaricom Phone Number</label>
-                  <input
-                    required
-                    type="tel"
-                    placeholder="07XX XXX XXX or 01XX XXX XXX"
-                    value={mpesaPhone}
-                    onChange={(e) => setMpesaPhone(e.target.value)}
-                    className="w-full border border-slate-300 rounded-lg p-2.5 focus:outline-[#8B0032]"
-                  />
-                </div>
 
-                <div>
-                  <label className="font-bold text-slate-700 block mb-1">Site / Delivery Destination</label>
-                  <input
-                    required
-                    type="text"
-                    placeholder="e.g. Athi River Quarry, Mombasa Road, Kitengela"
-                    value={deliveryLocation}
-                    onChange={(e) => setDeliveryLocation(e.target.value)}
-                    className="w-full border border-slate-300 rounded-lg p-2.5 focus:outline-[#8B0032]"
-                  />
-                </div>
+              <div>
+                <label className="font-bold text-slate-700 block mb-1">Safaricom Phone Number (for order confirmation)</label>
+                <input
+                  required
+                  type="tel"
+                  placeholder="07XX XXX XXX or 01XX XXX XXX"
+                  value={checkoutForm.phone}
+                  onChange={(e) => setCheckoutForm({ ...checkoutForm, phone: e.target.value })}
+                  className="w-full border border-slate-300 rounded-lg p-2.5 focus:outline-[#8B0032]"
+                />
+              </div>
 
-                <button
-                  type="submit"
-                  className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-black py-3 rounded-xl transition-colors shadow-md mt-2 text-xs"
-                >
-                  Prompt M-Pesa STK Push (KES {cartTotalKES.toLocaleString()})
-                </button>
-              </form>
-            )}
+              <div>
+                <label className="font-bold text-slate-700 block mb-1">Site / Delivery Destination</label>
+                <input
+                  required
+                  type="text"
+                  placeholder="e.g. Kitengela Quarry, Lukenya, Mombasa Road"
+                  value={checkoutForm.location}
+                  onChange={(e) => setCheckoutForm({ ...checkoutForm, location: e.target.value })}
+                  className="w-full border border-slate-300 rounded-lg p-2.5 focus:outline-[#8B0032]"
+                />
+              </div>
+
+              <button
+                type="submit"
+                className="w-full bg-[#8B0032] hover:bg-[#6b0026] text-white font-black py-3.5 rounded-xl transition-colors shadow-md mt-2 text-xs"
+              >
+                Confirm Order &amp; Generate Dispatch Receipt
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Confirmation Slip (Never Disappears) */}
+      {confirmedOrder && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl relative text-xs font-sans">
+            <button
+              onClick={() => setConfirmedOrder(null)}
+              className="absolute top-4 right-4 text-slate-400 hover:text-slate-800 text-lg font-bold"
+            >
+              &times;
+            </button>
+
+            <div className="text-center pb-4 border-b border-slate-100">
+              <CheckCircle2 size={44} className="mx-auto text-emerald-600 mb-2" />
+              <div className="text-emerald-700 font-black text-sm uppercase">Order Successfully Placed!</div>
+              <div className="text-slate-500 font-mono text-xs mt-0.5">Reference: <strong>{confirmedOrder.orderId}</strong></div>
+              <div className="text-2xl font-black text-[#8B0032] mt-2">
+                Total Due: KSH {confirmedOrder.total.toLocaleString()}
+              </div>
+            </div>
+
+            {/* M-Pesa Instructions */}
+            <div className="my-4 p-4 bg-emerald-50 rounded-xl border border-emerald-200">
+              <div className="font-black text-emerald-900 text-xs mb-2">
+                📱 Safaricom Lipa Na M-Pesa Instructions:
+              </div>
+              <ol className="list-decimal list-inside space-y-1 text-emerald-800 text-[11px]">
+                <li>Go to M-Pesa &rarr; <strong>Lipa Na M-Pesa</strong> &rarr; <strong>Buy Goods &amp; Services</strong></li>
+                <li>Enter Till Number: <strong>Contact Sales Desk (+254 142 521 446)</strong></li>
+                <li>Enter Amount: <strong>KSH {confirmedOrder.total.toLocaleString()}</strong></li>
+                <li>Enter PIN and press OK</li>
+              </ol>
+            </div>
+
+            {/* Order Items */}
+            <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 max-h-40 overflow-y-auto mb-4">
+              <div className="font-bold text-slate-700 mb-1 text-[11px]">Items to be dispatched from Athi River:</div>
+              {confirmedOrder.items.map((item, idx) => (
+                <div key={idx} className="flex justify-between py-1 border-b border-slate-200/50 text-[11px]">
+                  <span>{item.quantity}x {item.name} ({item.selectedSize})</span>
+                  <span className="font-bold">KSH {(item.unitPrice * item.quantity).toLocaleString()}</span>
+                </div>
+              ))}
+              <div className="mt-2 text-[10px] text-slate-500">
+                Destination: <strong>{confirmedOrder.location}</strong> | Contact: <strong>{confirmedOrder.phone}</strong>
+              </div>
+            </div>
+
+            {/* WhatsApp Dispatch Button */}
+            <div className="space-y-2">
+              <a
+                href={`https://wa.me/254740506085?text=${encodeURIComponent(
+                  `*NEW MONARCH FLEET ORDER (${confirmedOrder.orderId})*\n\n` +
+                  `*Customer Contact:* ${confirmedOrder.phone}\n` +
+                  `*Delivery Destination:* ${confirmedOrder.location}\n\n` +
+                  `*Order Items:*\n` +
+                  confirmedOrder.items.map((i) => `• ${i.quantity}x ${i.name} [${i.selectedSize}] (KSH ${(i.unitPrice * i.quantity).toLocaleString()})`).join('\n') +
+                  `\n\n*TOTAL AMOUNT:* KSH ${confirmedOrder.total.toLocaleString()}\n\nPlease confirm order receipt & dispatch.`
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-black py-3 rounded-xl flex items-center justify-center gap-2 transition-colors shadow-md text-xs block text-center"
+              >
+                <Send size={15} /> Send Order Slip to Factory WhatsApp (+254 740 506 085)
+              </a>
+
+              <a
+                href="tel:+254142521446"
+                className="w-full bg-slate-900 hover:bg-slate-800 text-white font-bold py-2.5 rounded-xl flex items-center justify-center gap-2 transition-colors text-xs block text-center"
+              >
+                <PhoneCall size={14} className="text-amber-400" /> Call Dispatch Desk (+254 142 521 446)
+              </a>
+            </div>
           </div>
         </div>
       )}
