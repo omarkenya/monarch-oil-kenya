@@ -7,6 +7,8 @@ export interface Product {
   operatingLife: string;
   packaging: string;
   containerType: 'pail-black-gold' | 'pail-teal' | 'drum-red' | 'drum-teal' | 'pail-white' | 'pail-coolant';
+  priceKES: number;
+  imagePath?: string;
   application: string;
   description: string;
 }
@@ -19,8 +21,9 @@ export const initialProducts: Product[] = [
     viscosity: "15W-40, 20W-50",
     standards: "API CJ-4, ACEA E9, Cat ECF-3/2, Volvo VDS-3, Cummins CES 20081, MB 228.31, Mack EO-O, Renault RLD-3",
     operatingLife: "600 Hours in standard operating conditions",
-    packaging: "4L, 18L, 170kg Barrel",
+    packaging: "18L Pail, 170kg Barrel",
     containerType: "pail-black-gold",
+    priceKES: 11800,
     application: "Super-large excavators, heavy mining tippers (Sany, CAT, Volvo, Komatsu, XCMG)",
     description: "High Base Number super synthetic diesel engine oil designed for National V/VI heavy mining machinery."
   },
@@ -31,8 +34,9 @@ export const initialProducts: Product[] = [
     viscosity: "15W-40, 20W-50",
     standards: "API CI-4, Cat ECF-2, Volvo VDS-3, Cummins CES 20078, Deutz DQC III-10, MB 228.3, ACEA E7",
     operatingLife: "500 Hours in standard operating conditions",
-    packaging: "4L, 18L, 170kg Barrel",
+    packaging: "18L Pail, 170kg Barrel",
     containerType: "pail-black-gold",
+    priceKES: 9800,
     application: "Heavy excavators, quarry dump trucks, wheel loaders (CAT, Komatsu, Hitachi)",
     description: "High TBN formula to neutralize high-sulfur fuel and resist severe high-temperature oxidation."
   },
@@ -43,8 +47,9 @@ export const initialProducts: Product[] = [
     viscosity: "15W-40, 20W-50",
     standards: "API CK-4, ACEA E9, Cummins CES 20086, Volvo VDS-4.5, MB 228.31, MAN 3775, DFS 93K222",
     operatingLife: "500 Hours in standard operating conditions",
-    packaging: "4L, 18L, 170kg Barrel",
+    packaging: "18L Pail, 170kg Barrel",
     containerType: "pail-teal",
+    priceKES: 11200,
     application: "Stage IV / Euro VI non-road equipment with DPF filters",
     description: "Low-ash formula preventing exhaust aftertreatment clogging while maintaining piston groove cleanliness."
   },
@@ -57,6 +62,7 @@ export const initialProducts: Product[] = [
     operatingLife: "4,000 Hours TOST test; 35-40 MPa pumping pressure",
     packaging: "18L Pail, 170kg Barrel",
     containerType: "pail-black-gold",
+    priceKES: 10500,
     application: "High-pressure hydraulic excavator systems, hydraulic pumps",
     description: "NAS 8 international cleanliness standard with dust-free packaging. Increases pump wear resistance by >30%."
   },
@@ -69,6 +75,7 @@ export const initialProducts: Product[] = [
     operatingLife: "Cold start down to -25°C; Pour point -48°C; VI > 150",
     packaging: "16L, 18L, 170kg Barrel",
     containerType: "pail-teal",
+    priceKES: 10200,
     application: "Hydraulic systems subject to extreme day-night temperature swings",
     description: "High VI fluid ensuring pressure stability across wide ambient temperature swings."
   },
@@ -81,6 +88,7 @@ export const initialProducts: Product[] = [
     operatingLife: "Demulsibility improved by 50%; Rapid oil-water separation",
     packaging: "18L Pail, 170kg Barrel",
     containerType: "drum-teal",
+    priceKES: 10800,
     application: "Mining equipment and copper/silver-containing hydraulic pumps",
     description: "100% zinc-free formula that prevents corrosion of yellow metals and silver pump components."
   },
@@ -93,6 +101,7 @@ export const initialProducts: Product[] = [
     operatingLife: "2,000 Hours in standard operating conditions",
     packaging: "18L Pail",
     containerType: "pail-black-gold",
+    priceKES: 11200,
     application: "Caterpillar & Komatsu powershift transmissions, gearboxes, final drives",
     description: "Delivers micro-clutch friction stability, prevents micro-pitting, and eliminates wet-brake slippage."
   },
@@ -105,6 +114,7 @@ export const initialProducts: Product[] = [
     operatingLife: "Four-ball PB extreme pressure 17%-25% higher than competitors",
     packaging: "4L, 16L, 18L",
     containerType: "pail-teal",
+    priceKES: 8900,
     application: "Non-road machinery rear axles, heavy differentials",
     description: "Proven in high ambient heat (>48°C) under severe continuous shock loads."
   },
@@ -117,6 +127,7 @@ export const initialProducts: Product[] = [
     operatingLife: "High defoaming speed & rapid water separation",
     packaging: "18L Pail, 170kg / 200L Drum",
     containerType: "drum-red",
+    priceKES: 9800,
     application: "Reducers, stone crushers, ball mills, crossheading conveyors",
     description: "Heavy-duty gear oil that prevents tooth surface scuffing in continuous milling duty."
   },
@@ -129,6 +140,7 @@ export const initialProducts: Product[] = [
     operatingLife: "Water washout loss <1% at 38°C; Temp: -20°C to 160°C",
     packaging: "15kg Pail",
     containerType: "pail-white",
+    priceKES: 13200,
     application: "Heavy excavator pins, swing bearings, centralized chassis systems",
     description: "Complex lithium thickener resisting softening and water spray washout in wet quarry pits."
   },
@@ -141,6 +153,7 @@ export const initialProducts: Product[] = [
     operatingLife: "Operating Temp: -20°C to 120°C",
     packaging: "15kg Pail",
     containerType: "pail-white",
+    priceKES: 14500,
     application: "Crusher jaw assemblies, hydraulic breaker pins, heavy vibration points",
     description: "Fortified with solid MoS2 particles that maintain a boundary barrier under shock loads."
   },
@@ -153,6 +166,7 @@ export const initialProducts: Product[] = [
     operatingLife: "4,000 Hours service life",
     packaging: "9kg, 18kg Pail",
     containerType: "pail-coolant",
+    priceKES: 6200,
     application: "Heavy rear-engine excavators, mining dump trucks, concrete mixers",
     description: "High boiling point (110°C) prevents boiling over and scale formation in intense ambient heat."
   }
