@@ -1,8 +1,8 @@
 "use client";
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { initialProducts, Product } from '@/data/products';
-import { PlusCircle, Trash2, Edit3, Image, LogOut, CheckCircle, Package, AlertCircle, X, Cloud, RefreshCw, DollarSign } from 'lucide-react';
+import { initialProducts, Product, PackagingOption } from '@/data/products';
+import { PlusCircle, Trash2, Edit3, Image, LogOut, CheckCircle, Package, AlertCircle, X, Cloud, RefreshCw, Plus, Minus } from 'lucide-react';
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://cdjhllxpqwjpbsfncbvc.supabase.co";
 const SUPABASE_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "sb_publishable_-INMlNgW9Dmq9-fLNLmD0Q_uCPPY89H";
@@ -45,19 +45,21 @@ export default function AdminDashboard() {
   const [errorMessage, setErrorMessage] = useState('');
   const [cloudStatus, setCloudStatus] = useState<'checking' | 'connected' | 'error'>('checking');
 
-  // Form State
+  // Form State with Multi-Packaging Options
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [form, setForm] = useState({
     name: '',
-    category: 'engine',
+    category: 'engine' as Product['category'],
+    model: '',
     viscosity: '',
     standards: '',
-    operatingLife: '500-600 Operating Hours',
-    packaging: '18L Pail, 170kg Barrel',
-    priceKES: 10500,
     application: '',
     description: '',
     imagePath: '',
+    options: [
+      { size: '18L Pail', priceKES: 9100 },
+      { size: '200L Steel Drum', priceKES: 92000 }
+    ] as PackagingOption[],
   });
 
   const loadCloudCatalog = async () => {
@@ -74,20 +76,28 @@ export default function AdminDashboard() {
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data) && data.length > 0) {
-          const mapped: Product[] = data.map((d: any) => ({
-            id: d.id,
-            name: d.name,
-            category: d.category,
-            viscosity: d.viscosity,
-            standards: d.standards || '',
-            operatingLife: d.operating_life || '',
-            packaging: d.packaging || '18L, 170kg',
-            containerType: 'pail-black-gold',
-            priceKES: Number(d.price_kes) || 10500,
-            imagePath: d.image_url || '/logo.png',
-            application: d.application || '',
-            description: d.description || '',
-          }));
+          const mapped: Product[] = data.map((d: any) => {
+            let opts: PackagingOption[] = [
+              { size: d.packaging || '18L Pail', priceKES: Number(d.price_kes) || 9000 }
+            ];
+            if (d.options) {
+              try {
+                opts = typeof d.options === 'string' ? JSON.parse(d.options) : d.options;
+              } catch (e) {}
+            }
+            return {
+              id: d.id,
+              name: d.name,
+              category: d.category,
+              model: d.viscosity || '',
+              viscosity: d.viscosity || '',
+              standards: d.standards || '',
+              application: d.application || '',
+              description: d.description || '',
+              imagePath: d.image_url || '/logo.png',
+              options: opts,
+            };
+          });
           setProducts(mapped);
           setCloudStatus('connected');
           setLoading(false);
@@ -98,7 +108,6 @@ export default function AdminDashboard() {
       setProducts(initialProducts);
     } catch (err: any) {
       setCloudStatus('error');
-      setErrorMessage(`Cloud connection error: ${err.message || 'Check network'}`);
       setProducts(initialProducts);
     } finally {
       setLoading(false);
@@ -123,16 +132,39 @@ export default function AdminDashboard() {
     if (e.target.files && e.target.files[0]) {
       const file = e.target.files[0];
       try {
-        const compressedBase64 = await compressImage(file);
-        setForm({ ...form, imagePath: compressedBase64 });
+        const compressed = await compressImage(file);
+        setForm({ ...form, imagePath: compressed });
       } catch (err) {
         setErrorMessage('Failed to process photo.');
       }
     }
   };
 
+  // Packaging Options Helper in Admin Form
+  const handleOptionChange = (index: number, field: 'size' | 'priceKES', value: string | number) => {
+    const updated = [...form.options];
+    updated[index] = { ...updated[index], [field]: value };
+    setForm({ ...form, options: updated });
+  };
+
+  const addOptionField = () => {
+    setForm({
+      ...form,
+      options: [...form.options, { size: 'New Packaging Size', priceKES: 10000 }]
+    });
+  };
+
+  const removeOptionField = (index: number) => {
+    if (form.options.length <= 1) return;
+    setForm({
+      ...form,
+      options: form.options.filter((_, i) => i !== index)
+    });
+  };
+
+  // Seed Catalog to Supabase
   const handleSeedBrochureToCloud = async () => {
-    if (!confirm('Push all verified brochure products with KES prices into Supabase cloud database?')) return;
+    if (!confirm('Sync full official price list with multi-packaging to Supabase cloud?')) return;
     setLoading(true);
     try {
       for (const p of initialProducts) {
@@ -150,19 +182,18 @@ export default function AdminDashboard() {
             category: p.category,
             viscosity: p.viscosity,
             standards: p.standards,
-            operating_life: p.operatingLife,
-            packaging: p.packaging,
-            price_kes: p.priceKES,
+            packaging: p.options[0]?.size || 'Standard',
+            price_kes: p.options[0]?.priceKES || 0,
             image_url: p.imagePath || '/logo.png',
             application: p.application,
             description: p.description,
           }),
         });
       }
-      setMessage('All products with KES prices are now live in Supabase cloud!');
+      setMessage('All official products & prices synced to Supabase cloud!');
       loadCloudCatalog();
     } catch (err: any) {
-      setErrorMessage('Failed to seed catalog: ' + err.message);
+      setErrorMessage('Sync error: ' + err.message);
     } finally {
       setLoading(false);
     }
@@ -192,9 +223,8 @@ export default function AdminDashboard() {
             category: form.category,
             viscosity: form.viscosity,
             standards: form.standards,
-            operating_life: form.operatingLife,
-            packaging: form.packaging,
-            price_kes: Number(form.priceKES) || 0,
+            packaging: form.options.map(o => `${o.size}: KSH ${o.priceKES.toLocaleString()}`).join(' | '),
+            price_kes: form.options[0]?.priceKES || 0,
             image_url: form.imagePath || '/logo.png',
             application: form.application,
             description: form.description,
@@ -202,7 +232,7 @@ export default function AdminDashboard() {
         });
 
         if (!res.ok) throw new Error('Failed to update in Supabase');
-        setMessage(`Updated "${form.name}" at KES ${form.priceKES.toLocaleString()}!`);
+        setMessage(`Updated "${form.name}" across all devices!`);
         setEditingProduct(null);
       } else {
         const newId = 'prod-' + Date.now();
@@ -218,31 +248,32 @@ export default function AdminDashboard() {
             name: form.name,
             category: form.category,
             viscosity: form.viscosity,
-            standards: form.standards || 'Meets Industry Standards',
-            operating_life: form.operatingLife || '500 Hours',
-            packaging: form.packaging || '18L, 170kg',
-            price_kes: Number(form.priceKES) || 0,
+            standards: form.standards,
+            packaging: form.options.map(o => `${o.size}: KSH ${o.priceKES.toLocaleString()}`).join(' | '),
+            price_kes: form.options[0]?.priceKES || 0,
             image_url: form.imagePath || '/logo.png',
-            application: form.application || 'Heavy Machinery',
-            description: form.description || '',
+            application: form.application,
+            description: form.description,
           }),
         });
 
         if (!res.ok) throw new Error('Failed to save to Supabase');
-        setMessage(`Published "${form.name}" at KES ${form.priceKES.toLocaleString()}!`);
+        setMessage(`Published "${form.name}" live to Athi River store!`);
       }
 
       setForm({
         name: '',
         category: 'engine',
+        model: '',
         viscosity: '',
         standards: '',
-        operatingLife: '500-600 Operating Hours',
-        packaging: '18L Pail, 170kg Barrel',
-        priceKES: 10500,
         application: '',
         description: '',
         imagePath: '',
+        options: [
+          { size: '18L Pail', priceKES: 9100 },
+          { size: '200L Steel Drum', priceKES: 92000 }
+        ],
       });
 
       await loadCloudCatalog();
@@ -259,14 +290,16 @@ export default function AdminDashboard() {
     setForm({
       name: p.name,
       category: p.category,
+      model: p.model || p.viscosity,
       viscosity: p.viscosity,
       standards: p.standards,
-      operatingLife: p.operatingLife,
-      packaging: p.packaging,
-      priceKES: p.priceKES || 10500,
       application: p.application,
       description: p.description,
       imagePath: p.imagePath || '',
+      options: p.options && p.options.length > 0 ? p.options : [
+        { size: '18L Pail', priceKES: 9000 },
+        { size: '200L Steel Drum', priceKES: 90000 }
+      ],
     });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -304,7 +337,7 @@ export default function AdminDashboard() {
               MONARCH PORTAL
             </div>
             <h1 className="text-xl font-black text-slate-900">Staff Sign In</h1>
-            <p className="text-xs text-slate-500 mt-1">Authorized for staff & inventory managers</p>
+            <p className="text-xs text-slate-500 mt-1">Athi River Plant (Near Toptank Greyland)</p>
           </div>
 
           {errorMessage && <div className="text-xs text-red-600 bg-red-50 p-3 rounded-lg mb-4 font-bold">{errorMessage}</div>}
@@ -336,7 +369,7 @@ export default function AdminDashboard() {
               type="submit"
               className="w-full bg-[#8B0032] hover:bg-[#6b0026] text-white font-bold py-3 rounded-lg transition-colors shadow-md text-xs"
             >
-              Access Cloud Product & Price Manager
+              Access Product & Price Manager
             </button>
           </form>
 
@@ -356,8 +389,10 @@ export default function AdminDashboard() {
         {/* Header Bar */}
         <div className="flex flex-wrap justify-between items-center gap-4 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm mb-8">
           <div>
-            <div className="text-[11px] font-bold text-[#8B0032] tracking-wider uppercase">Monarch Kenya Hub</div>
-            <h1 className="text-2xl font-black text-slate-900">E-Commerce Price & Inventory Manager</h1>
+            <div className="text-[11px] font-bold text-[#8B0032] tracking-wider uppercase">
+              Athi River Plant (Near Toptank Greyland)
+            </div>
+            <h1 className="text-2xl font-black text-slate-900">Packaging & Price Manager</h1>
             <div className="flex items-center gap-2 mt-1">
               <span className="text-xs text-slate-500">Manager: {email || 'omarkenya4@gmail.com'}</span>
               <span className="text-slate-300">•</span>
@@ -367,7 +402,7 @@ export default function AdminDashboard() {
                 </span>
               ) : (
                 <span className="text-[10px] text-red-700 bg-red-50 px-2.5 py-0.5 rounded font-bold flex items-center gap-1 border border-red-200">
-                  <AlertCircle size={12} /> Cloud Disconnected
+                  <AlertCircle size={12} /> Local Storage Mode
                 </span>
               )}
             </div>
@@ -377,9 +412,9 @@ export default function AdminDashboard() {
               onClick={handleSeedBrochureToCloud}
               disabled={loading}
               className="bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold px-3 py-2 rounded-lg flex items-center gap-1.5 transition-colors"
-              title="Push all initial brochure products with KES prices to Supabase"
+              title="Sync official price list to Supabase"
             >
-              <RefreshCw size={13} className={loading ? 'animate-spin' : ''} /> Sync All Prices to Cloud
+              <RefreshCw size={13} className={loading ? 'animate-spin' : ''} /> Sync Price List to Cloud
             </button>
             <Link
               href="/"
@@ -409,18 +444,31 @@ export default function AdminDashboard() {
         )}
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-          {/* Add / Edit Form with Price Field */}
+          {/* Add / Edit Form with Multi-Packaging Options */}
           <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm h-fit">
             <div className="flex justify-between items-center mb-4">
               <h2 className="text-base font-black text-slate-900 flex items-center gap-2">
                 {editingProduct ? <Edit3 size={18} className="text-[#8B0032]" /> : <PlusCircle size={18} className="text-[#8B0032]" />}
-                {editingProduct ? `Edit Price & Specs: ${editingProduct.name}` : 'Upload New Product to Cloud'}
+                {editingProduct ? `Edit: ${editingProduct.name}` : 'Add Product with Packaging Sizes'}
               </h2>
               {editingProduct && (
                 <button
                   onClick={() => {
                     setEditingProduct(null);
-                    setForm({ name: '', category: 'engine', viscosity: '', standards: '', operatingLife: '', packaging: '', priceKES: 10500, application: '', description: '', imagePath: '' });
+                    setForm({
+                      name: '',
+                      category: 'engine',
+                      model: '',
+                      viscosity: '',
+                      standards: '',
+                      application: '',
+                      description: '',
+                      imagePath: '',
+                      options: [
+                        { size: '18L Pail', priceKES: 9100 },
+                        { size: '200L Steel Drum', priceKES: 92000 }
+                      ]
+                    });
                   }}
                   className="text-xs text-slate-400 hover:text-slate-600 flex items-center gap-1"
                 >
@@ -431,31 +479,15 @@ export default function AdminDashboard() {
 
             <form onSubmit={handleSaveProduct} className="space-y-4 text-xs">
               <div>
-                <label className="font-bold text-slate-700 block mb-1">Product Title</label>
+                <label className="font-bold text-slate-700 block mb-1">Product Name</label>
                 <input
                   required
                   type="text"
-                  placeholder="e.g. FULMER C12 PLUS (CJ-4)"
+                  placeholder="e.g. Uni-Power Heavy Duty Gear Oil GL-5"
                   value={form.name}
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
                   className="w-full border border-slate-300 rounded-lg p-2.5 focus:outline-[#8B0032]"
                 />
-              </div>
-
-              {/* Price in KES Input */}
-              <div className="bg-amber-50 p-3 rounded-xl border border-amber-200">
-                <label className="font-black text-slate-800 flex items-center gap-1 mb-1">
-                  <DollarSign size={14} className="text-[#8B0032]" /> Price in Kenyan Shillings (KES)
-                </label>
-                <input
-                  required
-                  type="number"
-                  placeholder="e.g. 11800"
-                  value={form.priceKES}
-                  onChange={(e) => setForm({ ...form, priceKES: Number(e.target.value) })}
-                  className="w-full border border-amber-300 rounded-lg p-2.5 text-sm font-black text-[#8B0032] focus:outline-[#8B0032] bg-white"
-                />
-                <span className="text-[10px] text-slate-500 mt-1 block">Displayed on public website for 18L Pail / standard unit</span>
               </div>
 
               <div>
@@ -467,10 +499,10 @@ export default function AdminDashboard() {
                 >
                   <option value="engine">Diesel Engine Oil</option>
                   <option value="hydraulic">Hydraulic Oil</option>
-                  <option value="drivetrain">TO-4 / Transmission & Axle</option>
+                  <option value="drivetrain">Gear & Transmission Oil</option>
                   <option value="industrial">Industrial Gear Oil</option>
-                  <option value="grease">Heavy Grease (MoS2 / Complex)</option>
-                  <option value="coolant">Heavy-Duty Fleet Coolant</option>
+                  <option value="grease">Heavy Industrial Grease</option>
+                  <option value="specialty">Specialty Fluids</option>
                 </select>
               </div>
 
@@ -480,29 +512,75 @@ export default function AdminDashboard() {
                   <input
                     required
                     type="text"
-                    placeholder="15W-40 or 68#"
+                    placeholder="85W-90 or 68#"
                     value={form.viscosity}
                     onChange={(e) => setForm({ ...form, viscosity: e.target.value })}
                     className="w-full border border-slate-300 rounded-lg p-2.5 focus:outline-[#8B0032]"
                   />
                 </div>
                 <div>
-                  <label className="font-bold text-slate-700 block mb-1">Packaging Sizes</label>
+                  <label className="font-bold text-slate-700 block mb-1">Model Code</label>
                   <input
                     type="text"
-                    placeholder="18L Pail, 170kg Barrel"
-                    value={form.packaging}
-                    onChange={(e) => setForm({ ...form, packaging: e.target.value })}
+                    placeholder="GL-5 or HM 68#"
+                    value={form.model}
+                    onChange={(e) => setForm({ ...form, model: e.target.value })}
                     className="w-full border border-slate-300 rounded-lg p-2.5 focus:outline-[#8B0032]"
                   />
                 </div>
               </div>
 
+              {/* Multi-Packaging & Price Selector Builder */}
+              <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+                <div className="flex justify-between items-center mb-2">
+                  <label className="font-black text-slate-800 text-[11px] uppercase">
+                    Packaging Sizes &amp; Prices (KSH)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={addOptionField}
+                    className="text-[#8B0032] hover:text-[#6b0026] text-[11px] font-bold flex items-center gap-1"
+                  >
+                    <Plus size={12} /> Add Size
+                  </button>
+                </div>
+
+                <div className="space-y-2">
+                  {form.options.map((opt, idx) => (
+                    <div key={idx} className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        placeholder="Size (e.g. 18L Pail)"
+                        value={opt.size}
+                        onChange={(e) => handleOptionChange(idx, 'size', e.target.value)}
+                        className="flex-1 border border-slate-300 rounded-lg p-2 text-xs bg-white"
+                      />
+                      <input
+                        type="number"
+                        placeholder="Price KSH"
+                        value={opt.priceKES}
+                        onChange={(e) => handleOptionChange(idx, 'priceKES', Number(e.target.value))}
+                        className="w-24 border border-slate-300 rounded-lg p-2 text-xs font-black text-[#8B0032] bg-white"
+                      />
+                      {form.options.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => removeOptionField(idx)}
+                          className="text-red-500 hover:text-red-700 p-1"
+                        >
+                          <Minus size={14} />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
               <div>
-                <label className="font-bold text-slate-700 block mb-1">OEM Approvals</label>
+                <label className="font-bold text-slate-700 block mb-1">Specification / Approvals</label>
                 <input
                   type="text"
-                  placeholder="e.g. Caterpillar ECF-3, Volvo VDS-4.5"
+                  placeholder="e.g. API GL-5 • Extreme Pressure"
                   value={form.standards}
                   onChange={(e) => setForm({ ...form, standards: e.target.value })}
                   className="w-full border border-slate-300 rounded-lg p-2.5 focus:outline-[#8B0032]"
@@ -533,10 +611,10 @@ export default function AdminDashboard() {
               </div>
 
               <div>
-                <label className="font-bold text-slate-700 block mb-1">Technical Description</label>
+                <label className="font-bold text-slate-700 block mb-1">Application Description</label>
                 <textarea
-                  rows={3}
-                  placeholder="Application specifications and machine suitability..."
+                  rows={2}
+                  placeholder="Application recommendations..."
                   value={form.description}
                   onChange={(e) => setForm({ ...form, description: e.target.value })}
                   className="w-full border border-slate-300 rounded-lg p-2.5 focus:outline-[#8B0032]"
@@ -548,16 +626,16 @@ export default function AdminDashboard() {
                 disabled={loading}
                 className="w-full bg-[#8B0032] hover:bg-[#6b0026] text-white font-bold py-3.5 rounded-xl transition-colors shadow-md disabled:opacity-50 text-xs"
               >
-                {loading ? 'Syncing to Supabase Cloud...' : editingProduct ? 'Save & Sync Price to Live Store' : 'Publish Product to Live Website'}
+                {loading ? 'Syncing to Cloud...' : editingProduct ? 'Save Packaging & Prices' : 'Publish Product to Live Website'}
               </button>
             </form>
           </div>
 
-          {/* Active Items with Real-time Prices */}
+          {/* Active Items with Multi-Packaging Breakdown */}
           <div className="lg:col-span-2 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
             <h2 className="text-base font-black text-slate-900 mb-4 flex items-center justify-between">
               <span className="flex items-center gap-2">
-                <Package size={18} className="text-[#8B0032]" /> Active Catalog & Prices ({products.length} Items)
+                <Package size={18} className="text-[#8B0032]" /> Live Active Catalog ({products.length} Products)
               </span>
               <button
                 onClick={loadCloudCatalog}
@@ -582,26 +660,32 @@ export default function AdminDashboard() {
                     />
                     <div>
                       <h3 className="font-bold text-slate-900 text-sm leading-tight">{p.name}</h3>
-                      <div className="text-[#8B0032] font-black text-sm mt-0.5">
-                        KES {p.priceKES ? p.priceKES.toLocaleString() : '10,500'}
-                      </div>
-                      <div className="text-slate-500 font-mono text-[11px]">
-                        {p.viscosity} • {p.packaging}
+                      {/* Packaging & Price Pills */}
+                      <div className="flex flex-wrap gap-1.5 mt-1.5">
+                        {p.options && p.options.length > 0 ? (
+                          p.options.map((opt, i) => (
+                            <span key={i} className="bg-slate-100 text-slate-800 font-bold px-2 py-0.5 rounded text-[10px] border border-slate-200">
+                              {opt.size}: <strong className="text-[#8B0032]">KSH {opt.priceKES.toLocaleString()}</strong>
+                            </span>
+                          ))
+                        ) : (
+                          <span className="text-slate-400 text-[10px]">Standard Packaging</span>
+                        )}
                       </div>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 shrink-0">
                     <button
                       onClick={() => handleStartEdit(p)}
                       className="text-slate-700 hover:text-slate-900 px-3 py-1.5 hover:bg-slate-100 rounded-lg transition-colors flex items-center gap-1 font-bold border border-slate-200"
                     >
-                      <Edit3 size={14} /> Edit Price
+                      <Edit3 size={14} /> Edit
                     </button>
                     <button
                       onClick={() => handleDelete(p.id, p.name)}
                       className="text-red-600 hover:text-red-700 p-2 hover:bg-red-50 rounded-lg transition-colors border border-red-100"
-                      title="Delete Product from Cloud"
+                      title="Delete Product"
                     >
                       <Trash2 size={15} />
                     </button>
