@@ -1,10 +1,13 @@
 "use client";
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { initialProducts, Product, PackagingOption } from '@/data/products';
 import { ShoppingCart, Send, CheckCircle2, Plus, Minus, Trash2, X, PhoneCall } from 'lucide-react';
 
+const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://cdjhllxpqwjpbsfncbvc.supabase.co";
+const SUPABASE_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "sb_publishable_-INMlNgW9Dmq9-fLNLmD0Q_uCPPY89H";
+
 interface CatalogProps {
-  products: Product[];
+  products?: Product[];
   lang: 'EN' | 'ZH';
 }
 
@@ -19,16 +22,11 @@ interface CartItem {
 export default function ProductCatalog({ lang }: CatalogProps) {
   const [activeCategory, setActiveCategory] = useState<string>('all');
   
-  // Track selected packaging option per product (defaults to first option)
-  const [selectedVariants, setSelectedVariants] = useState<Record<string, PackagingOption>>(() => {
-    const initial: Record<string, PackagingOption> = {};
-    initialProducts.forEach((p) => {
-      if (p.options && p.options.length > 0) {
-        initial[p.id] = p.options[0];
-      }
-    });
-    return initial;
-  });
+  // Dynamic live products state (starts with brochure fallback, immediately overrides with Supabase)
+  const [liveProducts, setLiveProducts] = useState<Product[]>(initialProducts);
+  
+  // Track selected packaging option per product
+  const [selectedVariants, setSelectedVariants] = useState<Record<string, PackagingOption>>({});
 
   // Cart & Order State
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -48,6 +46,85 @@ export default function ProductCatalog({ lang }: CatalogProps) {
     location: '',
   });
 
+  // Fetch live products from Supabase Cloud on mount
+  useEffect(() => {
+    async function loadLiveCatalog() {
+      try {
+        const res = await fetch(`${SUPABASE_URL}/rest/v1/products?select=*&order=created_at.desc`, {
+          headers: {
+            apikey: SUPABASE_KEY,
+            Authorization: `Bearer ${SUPABASE_KEY}`,
+          },
+        });
+
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data) && data.length > 0) {
+            const mapped: Product[] = data.map((d: any) => {
+              let opts: PackagingOption[] = [];
+              if (d.options) {
+                try {
+                  opts = typeof d.options === 'string' ? JSON.parse(d.options) : d.options;
+                } catch (e) {}
+              }
+              if (!opts || opts.length === 0) {
+                opts = [
+                  { size: d.packaging || '18L Pail', priceKES: Number(d.price_kes) || 9000 }
+                ];
+              }
+
+              return {
+                id: d.id,
+                name: d.name,
+                category: d.category,
+                model: d.viscosity || '',
+                viscosity: d.viscosity || '',
+                standards: d.standards || '',
+                application: d.application || '',
+                description: d.description || '',
+                imagePath: d.image_url || '/logo.png',
+                options: opts,
+              };
+            });
+
+            setLiveProducts(mapped);
+            return;
+          }
+        }
+      } catch (err) {
+        console.warn('Using local fallback catalog', err);
+      }
+
+      // Local storage fallback
+      if (typeof window !== 'undefined') {
+        const saved = localStorage.getItem('monarch_live_products');
+        if (saved) {
+          try {
+            const parsed = JSON.parse(saved);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              setLiveProducts(parsed);
+            }
+          } catch (e) {}
+        }
+      }
+    }
+
+    loadLiveCatalog();
+  }, []);
+
+  // Update selected packaging default when products load
+  useEffect(() => {
+    setSelectedVariants((prev) => {
+      const next = { ...prev };
+      liveProducts.forEach((p) => {
+        if (!next[p.id] && p.options && p.options.length > 0) {
+          next[p.id] = p.options[0];
+        }
+      });
+      return next;
+    });
+  }, [liveProducts]);
+
   const categories = [
     { key: 'all', en: 'All Products', zh: '全部价格表产品' },
     { key: 'hydraulic', en: 'Hydraulic Oils (HM 68# / 46#)', zh: '抗磨液压油' },
@@ -59,17 +136,15 @@ export default function ProductCatalog({ lang }: CatalogProps) {
   ];
 
   const filtered = activeCategory === 'all'
-    ? initialProducts
-    : initialProducts.filter((p) => p.category === activeCategory);
+    ? liveProducts
+    : liveProducts.filter((p) => p.category === activeCategory);
 
-  // Switch packaging variant
   const handleSelectVariant = (productId: string, opt: PackagingOption) => {
     setSelectedVariants((prev) => ({ ...prev, [productId]: opt }));
   };
 
-  // Add to Cart
   const handleAddToCart = (product: Product) => {
-    const variant = selectedVariants[product.id] || product.options[0];
+    const variant = selectedVariants[product.id] || (product.options && product.options[0]) || { size: 'Standard', priceKES: 9000 };
     const cartKey = `${product.id}-${variant.size}`;
 
     setCart((prev) => {
@@ -184,7 +259,7 @@ export default function ProductCatalog({ lang }: CatalogProps) {
       {/* Product Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         {filtered.map((p) => {
-          const currentVariant = selectedVariants[p.id] || p.options[0];
+          const currentVariant = selectedVariants[p.id] || (p.options && p.options[0]) || { size: '18L Pail', priceKES: 9000 };
 
           return (
             <div
@@ -230,7 +305,7 @@ export default function ProductCatalog({ lang }: CatalogProps) {
                       Select Packaging Size:
                     </div>
                     <div className="flex flex-wrap gap-1.5">
-                      {p.options.map((opt) => {
+                      {p.options && p.options.map((opt) => {
                         const isSelected = currentVariant.size === opt.size;
                         return (
                           <button
@@ -250,7 +325,7 @@ export default function ProductCatalog({ lang }: CatalogProps) {
                   </div>
 
                   <div className="text-xs text-slate-600 space-y-1 mb-3">
-                    <div><strong className="text-slate-800">Grade / Model:</strong> {p.model}</div>
+                    <div><strong className="text-slate-800">Grade / Model:</strong> {p.model || p.viscosity}</div>
                     <div><strong className="text-slate-800">Specification:</strong> {p.standards}</div>
                   </div>
 
@@ -441,7 +516,7 @@ export default function ProductCatalog({ lang }: CatalogProps) {
         </div>
       )}
 
-      {/* Confirmation Slip (Never Disappears) */}
+      {/* Confirmation Slip */}
       {confirmedOrder && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl relative text-xs font-sans">
