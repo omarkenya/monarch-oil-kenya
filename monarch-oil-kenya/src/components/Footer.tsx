@@ -1,5 +1,5 @@
 import React from 'react';
-import { Phone, MessageSquare, MapPin } from 'lucide-react';
+import { Phone, MessageSquare, MapPin, Clock } from 'lucide-react';
 
 export default function Footer() {
   return (
@@ -21,19 +21,19 @@ export default function Footer() {
           </p>
         </div>
 
-        {/* Products */}
+        {/* Factory Lines */}
         <div>
           <div className="text-white font-bold mb-3 uppercase tracking-wider text-[11px]">Factory Lines</div>
           <ul className="space-y-2">
-            <li>FULMER C12 PLUS (API CJ-4 15W-40)</li>
-            <li>C4000 Ultra-Clean Hydraulic Oil (NAS 8)</li>
-            <li>FULMER Drive System TO-4 (CAT Spec)</li>
-            <li>TALOS MoS2 & Complex Lithium Greases</li>
-            <li>HEC-II Anti-Boil Fleet Coolants</li>
+            <li>Uni-Power Gear Oil GL-5 85W-90</li>
+            <li>Anti-Wear Hydraulic Oil HM 68# / 46#</li>
+            <li>Uni-Power High TBN CI-4 15W-40 / 20W-50</li>
+            <li>Uni-Power Hydraulic Transmission Oil 8#</li>
+            <li>TALOS & Uni-Power High Temp Greases</li>
           </ul>
         </div>
 
-        {/* Social */}
+        {/* Official Channels */}
         <div>
           <div className="text-white font-bold mb-3 uppercase tracking-wider text-[11px]">Official Channels</div>
           <div className="flex flex-col space-y-2.5">
@@ -49,26 +49,33 @@ export default function Footer() {
           </div>
         </div>
 
-        {/* Factory Contacts */}
+        {/* Plant Desk & Hours */}
         <div>
           <div className="text-white font-bold mb-3 uppercase tracking-wider text-[11px]">Athi River Plant Desk</div>
-          <p className="leading-relaxed mb-3 flex items-start gap-1.5">
+          <p className="leading-relaxed mb-2.5 flex items-start gap-1.5">
             <MapPin size={14} className="text-[#8B0032] shrink-0 mt-0.5" />
             <span>Athi River, Near Toptank Greyland & CITAM Church, Machakos County, Kenya.</span>
           </p>
+
+          <div className="text-[11px] text-slate-300 bg-white/5 p-2.5 rounded-lg border border-white/10 mb-3 space-y-1">
+            <div className="font-bold text-amber-300 flex items-center gap-1">
+              <Clock size={12} /> Working Hours:
+            </div>
+            <div>Mon – Fri: <strong>8:00 AM – 5:00 PM</strong></div>
+            <div>Saturday: <strong>8:00 AM – 12:00 PM</strong></div>
+            <div className="text-[10px] text-slate-400">Sunday: Closed (Maintenance)</div>
+          </div>
+
           <p className="text-white font-bold mb-1.5 flex items-center gap-1.5">
             <Phone size={13} className="text-amber-400" />
             <a href="tel:+254142521446" className="hover:underline">+254 142 521 446</a>
           </p>
-          <p className="text-emerald-400 font-bold mb-3 flex items-center gap-1.5">
+          <p className="text-emerald-400 font-bold flex items-center gap-1.5">
             <MessageSquare size={13} />
             <a href="https://wa.me/254740506085" target="_blank" rel="noopener noreferrer" className="hover:underline">
               WhatsApp: +254 740 506 085
             </a>
           </p>
-          <div className="text-[11px] text-slate-300 bg-white/5 p-2 rounded border border-white/10">
-            ✔ Direct Factory Invoices, Local Bank Wire &amp; M-Pesa Business Terms
-          </div>
         </div>
       </div>
 
